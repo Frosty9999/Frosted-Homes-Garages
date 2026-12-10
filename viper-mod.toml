@@ -1,0 +1,7 @@
+# What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
+id = "safehouses"
+dll = "viper_safehouses.dll"
+name = "Safehouses"
+description = "Claim any house or interior as a persistent safehouse with map blips, Sleep & Autosave, Wardrobe (3 outfit slots + clothing editor), Heal & Ammo Refill, Interior NPC Clearing, and Driveway Vehicle Persistence. v0.2.0 adds built-in Chapter 4 Hotel (Suite 701) with proximity lobby elevator & 7th-floor door warps."
+license = "GPL-3.0-or-later"
+abi = 2
