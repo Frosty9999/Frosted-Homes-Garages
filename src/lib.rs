@@ -1,7 +1,7 @@
 //! Safehouses: use the story safehouses, motels, enterable houses, and Chapter 4 Hotel (Suite 701)
 //! as your own.
 //!
-//! Shift+Home opens the menu. Every known house is listed (nearest first); open one to claim it,
+//! The menu key the launcher assigns (F9 when it has none) opens the menu. Every known house is listed (nearest first); open one to claim it,
 //! go there or put a waypoint on it. A claimed house:
 //!
 //! - gets a map blip (switch them off in the menu);
@@ -38,7 +38,7 @@ use core::cell::RefCell;
 use viper::appearance::{Item, Outfit};
 use viper::controls;
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
-use viper::{Args, Blip, BlipType, Chord, Error, Flow, Game, Key, Mod, Model, Result, Vec3};
+use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, Result, Vec3};
 
 const HOTEL_SUITE_ID: &str = "ch4_hotel_suite_701";
 const HOTEL_LOBBY_ID: &str = "ch4_hotel_lobby";
@@ -271,7 +271,9 @@ fn register(m: &mut Mod) {
         Ok(())
     });
 
-    m.menu(Chord::new(Key::Home).shift(), SafeMenu { state: state.clone() });
+    // The launcher gives the menu a free key; F9 applies only when it has none. A plain key: with
+    // Keyboard and Mouse Settings the earlier Shift+Home also sprinted, and Home is VIper VR's.
+    m.menu(Key::F9, SafeMenu { state: state.clone() });
 
     m.command("safe_list", "the houses and which are claimed", |g, _| {
         let list: Vec<String> = houses(g)
