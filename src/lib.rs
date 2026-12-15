@@ -162,6 +162,11 @@ struct State {
     menu_open: bool,
     /// Currently active proximity warp trigger key (for HUD prompt management).
     active_trigger_key: Option<String>,
+    /// Cached lobby <-> room links: the 30 ms tick reads them, and rebuilding them from the store
+    /// every tick meant a `format!` and a `String` per house, 33 times a second.
+    links: Option<Rc<Vec<LobbyRoomLink>>>,
+    /// Set whenever a house or a lobby link changes, so the cache is rebuilt once on the next read.
+    links_dirty: bool,
     /// Edge-detection state for the polled Keyboard E / Controller Context interact inputs.
     interact_was_down: bool,
     /// Timestamp (ms) of the last proximity warp to prevent bounce-back.
@@ -186,6 +191,8 @@ impl Default for State {
             visited: Vec::new(),
             menu_open: false,
             active_trigger_key: None,
+            links: None,
+            links_dirty: true,
             interact_was_down: false,
             last_warp_ms: 0,
             pending_settle: None,
@@ -288,8 +295,8 @@ fn register(m: &mut Mod) {
         });
     }
 
-    // The launcher gives the menu a free key; F9 applies only when it has none.
-    m.menu(Key::F9, SafeMenu { state: state.clone() });
+    // The standardized mod menu: the launcher assigns the player a free F5-F12 key for it.
+    m.mod_menu(SafeMenu { state: state.clone() });
 
     m.command("safe_list", "the houses and which are claimed", |g, _| {
         let list: Vec<String> = houses(g)
@@ -403,6 +410,25 @@ fn custom_lobby_links(g: &Game) -> Vec<LobbyRoomLink> {
     links
 }
 
+/// The lobby <-> room links, rebuilt from the store only after something changed them.
+///
+/// `fast_tick` reads them 33 times a second; building them walks every house and formats a store
+/// key per house, so the tick shares one cached copy and cloning the `Rc` costs nothing.
+fn lobby_links(g: &Game, s: &Shared) -> Rc<Vec<LobbyRoomLink>> {
+    let mut st = s.borrow_mut();
+    if st.links_dirty || st.links.is_none() {
+        st.links = Some(Rc::new(custom_lobby_links(g)));
+        st.links_dirty = false;
+    }
+    st.links.clone().unwrap_or_default()
+}
+
+/// Marks the cached lobby links stale: call it after adding, claiming or removing a house, or
+/// after linking or forgetting a lobby entrance.
+fn links_changed(s: &Shared) {
+    s.borrow_mut().links_dirty = true;
+}
+
 fn owned(g: &Game, id: &str) -> bool {
     g.store().get_bool(&format!("owned.{id}")).unwrap_or(id == HOTEL_SUITE_ID)
 }
@@ -460,7 +486,7 @@ fn add_custom(g: &Game, name: &str, at: Vec3) -> Result<String> {
 /// Adds the houses in `houses.txt` (`name x y z`, name without spaces or with `_`) not known yet.
 fn import_file(g: &Game) -> usize {
     let Ok(text) = g.read_mod_text("houses.txt") else { return 0 };
-    let known = houses(g);
+    let mut known = houses(g);
     let mut added = 0;
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let w: Vec<&str> = line.split_whitespace().collect();
@@ -475,6 +501,8 @@ fn import_file(g: &Game) -> usize {
             continue;
         }
         if add_custom(g, &name, at).is_ok() {
+            // Remember it at once: two identical lines in houses.txt used to add the house twice.
+            known.push(House { id: String::new(), name, at, custom: true });
             added += 1;
         }
     }
@@ -576,7 +604,8 @@ fn sleep(g: &Game) -> Result<()> {
         })
         .ok_or(Error::Refused("no claimed safehouse here (claim one in the menu)"))?;
     let (h, m) = g.clock();
-    g.set_clock((h + SLEEP_HOURS) % 24, m)?;
+    // advance_clock rolls the date over at midnight, so a night's sleep lands on the next morning.
+    g.advance_clock(SLEEP_HOURS, 0, 0)?;
     let _ = me.heal();
     let saved = viper::stats::autosave(g);
     viper::log!(
@@ -616,10 +645,17 @@ fn heal_and_refill(g: &Game) -> Result<()> {
 fn clear_interior_npcs(g: &Game) -> Result<u32> {
     let me = g.player()?;
     let here = me.position()?;
+    if me.interior().ok().flatten().is_none() {
+        return Err(Error::Refused("stand inside the safehouse to clear its interior NPCs"));
+    }
     let mut removed = 0u32;
     for ped in g.nearby_peds(CLEAR_NPC_RADIUS)? {
         let Ok(pos) = ped.position() else { continue };
         if (pos.z - here.z).abs() > CLEAR_NPC_MAX_DZ {
+            continue;
+        }
+        // Only people inside an interior: a claimed house on a street must not empty the sidewalk.
+        if ped.interior().ok().flatten().is_none() {
             continue;
         }
         if ped.delete().is_ok() {
@@ -739,7 +775,7 @@ fn trigger_contextual_warp(g: &Game, s: &Shared, trigger: &str) -> Result<()> {
         return g.notify("Exit your vehicle to use Lobby <-> Room Fast Travel");
     }
     let here = me.position().ok();
-    let links = custom_lobby_links(g);
+    let links = lobby_links(g, s);
     let warp = fast_travel::resolve_contextual_warp(here, &links);
     warp_player(g, s, warp.destination, &warp.arrived_msg, trigger)
 }
@@ -756,7 +792,7 @@ fn try_proximity_warp(g: &Game, s: &Shared, trigger: &str) {
         return;
     }
     let Ok(here) = me.position() else { return };
-    let links = custom_lobby_links(g);
+    let links = lobby_links(g, s);
     let Some(t) = fast_travel::detect_warp_trigger(here, &links) else { return };
     let now = g.now_ms();
     if now.saturating_sub(s.borrow().last_warp_ms) < WARP_COOLDOWN_MS {
@@ -819,7 +855,7 @@ fn fast_tick(g: &Game, s: &Shared) {
     let menu_open = s.borrow().menu_open;
     let here = if on_foot && !menu_open { me.position().ok() } else { None };
     let trigger = here.and_then(|pos| {
-        let links = custom_lobby_links(g);
+        let links = lobby_links(g, s);
         fast_travel::detect_warp_trigger(pos, &links)
     });
 
@@ -887,6 +923,13 @@ fn refresh_blips(g: &Game, s: &Shared) {
 fn driveway_tick(g: &Game, s: &Shared) {
     let Ok(me) = g.player() else { return };
     let Ok(here) = me.position() else { return };
+    // One world query per pass, not one per house: the driveway spots are all within
+    // RESPAWN_RADIUS of the player whenever a car is actually put back.
+    let around: Vec<Vec3> = g
+        .nearby_vehicles(RESPAWN_RADIUS + 10.0)
+        .map(|vs| vs.iter().filter_map(|v| v.position().ok()).collect())
+        .unwrap_or_default();
+    let mine = me.vehicle().ok().flatten().and_then(|v| v.position().ok());
     for h in houses(g).into_iter().filter(|h| owned(g, &h.id)) {
         let Some(d) = driveway(g, &h.id) else { continue };
         let dist = here.distance(d.at);
@@ -898,11 +941,8 @@ fn driveway_tick(g: &Game, s: &Shared) {
         if done || dist > RESPAWN_RADIUS {
             continue;
         }
-        let occupied = g
-            .nearby_vehicles(RESPAWN_RADIUS + 10.0)
-            .map(|vs| vs.iter().any(|v| v.position().is_ok_and(|p| p.distance(d.at) < 4.0)))
-            .unwrap_or(false)
-            || me.vehicle().ok().flatten().and_then(|v| v.position().ok()).is_some_and(|p| p.distance(d.at) < 4.0);
+        let occupied = around.iter().any(|p| p.distance(d.at) < 4.0)
+            || mine.is_some_and(|p| p.distance(d.at) < 4.0);
         if occupied {
             s.borrow_mut().visited.push((h.id.clone(), true));
             continue;
@@ -1165,6 +1205,7 @@ impl MenuHandler for SafeMenu {
                         let Some(name) = answer.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) else { return Ok(()) };
                         let id = add_custom(g, &name, at)?;
                         g.store().set(&format!("owned.{id}"), true)?;
+                        links_changed(&state);
                         refresh_blips(g, &state);
                         viper::log!("safehouses: added {name} at {:.2} {:.2} {:.2}", at.x, at.y, at.z);
                         g.notify(&format!("{name} added and claimed"))
@@ -1190,6 +1231,7 @@ impl MenuHandler for SafeMenu {
                 }
                 HT_LINK_NEAREST => {
                     link_lobby_for_nearest(g)?;
+                    links_changed(&self.state);
                     let p = self.hotel_travel_page(g);
                     if let Some(page) = menu.page_mut() {
                         page.set_rows(p.rows);
@@ -1298,6 +1340,7 @@ impl MenuHandler for SafeMenu {
                     H_SET_LOBBY => {
                         let at = g.player()?.position()?;
                         fast_travel::set_custom_lobby(g, &h.id, at)?;
+                        links_changed(&self.state);
                         g.notify(&format!("Linked lobby entrance for {}", h.name))?;
                         let p = self.house_page(g, &h);
                         if let Some(page) = menu.page_mut() {
@@ -1306,6 +1349,7 @@ impl MenuHandler for SafeMenu {
                     }
                     H_CLEAR_LOBBY => {
                         fast_travel::clear_custom_lobby(g, &h.id);
+                        links_changed(&self.state);
                         let p = self.house_page(g, &h);
                         if let Some(page) = menu.page_mut() {
                             page.set_rows(p.rows);
@@ -1329,6 +1373,7 @@ impl MenuHandler for SafeMenu {
                         for k in ["house", "owned", "bed", "drive", "lobby"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
+                        links_changed(&self.state);
                         refresh_blips(g, &self.state);
                         menu.close();
                         g.notify(&format!("{} removed", h.name))?;
