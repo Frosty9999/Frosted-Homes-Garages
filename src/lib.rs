@@ -826,11 +826,11 @@ fn park_car(g: &Game, house: &House, name: &str) -> Result<()> {
     let me = g.player()?;
     let car = me.vehicle()?.ok_or(Error::Refused("get in the car you want to keep first"))?;
     let kept = garage::cars(g, &house.id);
-    let key = garage::key_for(&house.id, name);
+    let key = garage::key_for(name);
     if kept.len() >= garage::MAX_CARS && !kept.iter().any(|c| c.key == key) {
         return Err(Error::Refused("this garage is full (10 cars): forget one first"));
     }
-    let car = garage::capture(g, &car, &house.id, name)?;
+    let car = garage::capture(&car, &house.id, name)?;
     garage::save(g, &house.id, &car)?;
     viper::log!(
         "safehouses: kept {} for {} at ({:.2}, {:.2}, {:.2}), model {:#x}, {} item(s)",
@@ -870,7 +870,7 @@ fn summon_car(g: &Game, s: &Shared, house: &House, car: &garage::Car) -> Result<
     }
     let at = me.ahead(5.0)?;
     let spawned = g.spawn_vehicle(Model::from_hash(car.model), at, me.heading()?)?;
-    garage::apply_look(g, &spawned, car);
+    garage::apply_look(&spawned, car);
     if let Ok(handle) = spawned.entity().handle() {
         garage::reapply_look(g, handle, car.clone());
     }

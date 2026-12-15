@@ -58,8 +58,8 @@ fn key_of(house_id: &str, name: &str) -> String {
     format!("car.{house_id}.{}", slug(name))
 }
 
-/// The key a car kept under `name` in `house_id`'s garage would have.
-pub fn key_for(house_id: &str, name: &str) -> String {
+/// The key a car kept under `name` would have in a house's garage.
+pub fn key_for(name: &str) -> String {
     slug(name)
 }
 
@@ -136,7 +136,7 @@ pub fn clear(g: &Game<'_>, house_id: &str) {
 }
 
 /// Reads the car the player is in, ready to be kept by `house_id` under `name`.
-pub fn capture(g: &Game<'_>, vehicle: &Vehicle<'_>, house_id: &str, name: &str) -> Result<Car> {
+pub fn capture(vehicle: &Vehicle<'_>, house_id: &str, name: &str) -> Result<Car> {
     let items = vehicle
         .custom_items()
         .map(|list| list.into_iter().filter(|i| i.installed).map(|i| i.hash).collect())
@@ -154,17 +154,17 @@ pub fn capture(g: &Game<'_>, vehicle: &Vehicle<'_>, house_id: &str, name: &str) 
 }
 
 /// Puts a kept car back in the world where it was left, with the look it had.
-pub fn restore(g: &Game<'_>, car: &Car) -> Result<Vehicle<'_>> {
+pub fn restore<'g>(g: &'g Game<'g>, car: &Car) -> Result<Vehicle<'g>> {
     let vehicle = g.spawn_vehicle(Model::from_hash(car.model), car.at, car.heading)?;
-    apply_look(g, &vehicle, car);
+    apply_look(&vehicle, car);
     Ok(vehicle)
 }
 
 /// Gives `vehicle` the tint, dirt and customisation items of `car`.
 ///
-/// A vehicle spawned in the same call isn't set up yet: the tint and dirt are re-applied from a
-/// short timer too, and items the game doesn't list for it yet are simply skipped.
-pub fn apply_look(g: &Game<'_>, vehicle: &Vehicle<'_>, car: &Car) {
+/// A vehicle spawned in the same call isn't set up yet: the look is re-applied from a short timer
+/// too, and items the game doesn't list for it yet are simply skipped.
+pub fn apply_look(vehicle: &Vehicle<'_>, car: &Car) {
     if let Some((r, gr, b)) = car.tint {
         let _ = vehicle.set_tint(r, gr, b);
     }
@@ -180,7 +180,7 @@ pub fn apply_look(g: &Game<'_>, vehicle: &Vehicle<'_>, car: &Car) {
 pub fn reapply_look(g: &Game<'_>, handle: viper::ScriptHandle, car: Car) {
     g.after(600, move |g| {
         if let Some(vehicle) = g.vehicle_from_handle(handle) {
-            apply_look(g, &vehicle, &car);
+            apply_look(&vehicle, &car);
         }
         Ok(())
     });
