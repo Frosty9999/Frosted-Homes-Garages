@@ -31,13 +31,13 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use viper::appearance::{Item, Outfit};
-use viper::controls;
+use viper::button_prompt::{ButtonPrompt, PromptState};
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
-use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, Result, Vec3};
+use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, PadButton, Result, Vec3};
 
 use config::Config;
 use fast_travel::{
-    LobbyRoomLink, PendingSettle, WarpTrigger, FLOOR_SETTLE_WINDOW_MS, HOTEL_ELEVATOR_B,
+    LobbyRoomLink, PendingSettle, FLOOR_SETTLE_WINDOW_MS, HOTEL_ELEVATOR_B,
     HOTEL_LOBBY_ID, HOTEL_SUITE_701, HOTEL_SUITE_ID, WARP_COOLDOWN_MS,
 };
 use indoor_sprint::IndoorSprintState;
@@ -81,6 +81,8 @@ const LEAVE_RADIUS: f32 = 250.0;
 const CLEAR_NPC_RADIUS: f32 = 25.0;
 const CLEAR_NPC_MAX_DZ: f32 = 4.0;
 const SLEEP_HOURS: u32 = 8;
+/// The prompt name (its action) for the contextual lobby <-> room warp.
+const PROMPT_LOBBY_WARP: &str = "lobby_warp";
 
 const PAGE_MAIN: u32 = 1;
 const PAGE_HOUSE: u32 = 2;
@@ -93,17 +95,18 @@ const ROW_SLEEP: usize = 0;
 const ROW_WARDROBE: usize = 1;
 const ROW_HEAL: usize = 2;
 const ROW_CLEAR_NPCS: usize = 3;
-const ROW_INSTANT_WARP: usize = 4;
-const ROW_HOTEL_TRAVEL: usize = 5;
-const ROW_SPRINT_INDOORS: usize = 6;
-const ROW_HOTEL_FT_TOGGLE: usize = 7;
-const ROW_PROMPTS: usize = 8;
-const ROW_BLIPS: usize = 9;
-const ROW_PARK: usize = 10;
-const ROW_BED: usize = 11;
-const ROW_ADD: usize = 12;
-const ROW_LOG: usize = 13;
-const ROW_HOUSES: usize = 14;
+const ROW_WAYPOINT: usize = 4;
+const ROW_INSTANT_WARP: usize = 5;
+const ROW_HOTEL_TRAVEL: usize = 6;
+const ROW_SPRINT_INDOORS: usize = 7;
+const ROW_HOTEL_FT_TOGGLE: usize = 8;
+const ROW_PROMPTS: usize = 9;
+const ROW_BLIPS: usize = 10;
+const ROW_PARK: usize = 11;
+const ROW_BED: usize = 12;
+const ROW_ADD: usize = 13;
+const ROW_LOG: usize = 14;
+const ROW_HOUSES: usize = 15;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -160,15 +163,11 @@ struct State {
     visited: Vec<(String, bool)>,
     /// Whether the Safehouses menu is currently open.
     menu_open: bool,
-    /// Currently active proximity warp trigger key (for HUD prompt management).
-    active_trigger_key: Option<String>,
     /// Cached lobby <-> room links: the 30 ms tick reads them, and rebuilding them from the store
     /// every tick meant a `format!` and a `String` per house, 33 times a second.
     links: Option<Rc<Vec<LobbyRoomLink>>>,
     /// Set whenever a house or a lobby link changes, so the cache is rebuilt once on the next read.
     links_dirty: bool,
-    /// Edge-detection state for the polled Keyboard E / Controller Context interact inputs.
-    interact_was_down: bool,
     /// Timestamp (ms) of the last proximity warp to prevent bounce-back.
     last_warp_ms: u64,
     /// Active post-warp interior floor settle guard.
@@ -190,10 +189,8 @@ impl Default for State {
             blips: Vec::new(),
             visited: Vec::new(),
             menu_open: false,
-            active_trigger_key: None,
             links: None,
             links_dirty: true,
-            interact_was_down: false,
             last_warp_ms: 0,
             pending_settle: None,
             wardrobe_before: None,
@@ -256,11 +253,9 @@ fn register(m: &mut Mod) {
     let s = state.clone();
     m.on_unload(move |g| {
         clear_blips(g, &s);
+        g.withdraw_prompt(PROMPT_LOBBY_WARP);
         let mut st = s.borrow_mut();
         indoor_sprint::shutdown(&mut st.sprint);
-        if st.active_trigger_key.take().is_some() {
-            let _ = g.clear_help_text();
-        }
         st.pending_settle = None;
         if let Some(o) = st.wardrobe_before.take() {
             o.release(g);
@@ -270,10 +265,16 @@ fn register(m: &mut Mod) {
     });
 
     let s_interact = state.clone();
-    m.action("hotel_interact", Key::E, move |g| {
-        try_proximity_warp(g, &s_interact, "Key::E");
-        Ok(())
-    });
+    m.button_prompt(
+        ButtonPrompt::new(PROMPT_LOBBY_WARP, PadButton::Right, Key::E).priority(60),
+        move |g| {
+            if g.offer_prompt(PROMPT_LOBBY_WARP, "Fast travel")? == PromptState::Taken {
+                return Ok(());
+            }
+            try_proximity_warp(g, &s_interact, "prompt");
+            Ok(())
+        },
+    );
 
     // Optional rebindable hotkeys (unbound by default so they never collide with other mods).
     {
@@ -368,6 +369,10 @@ fn register(m: &mut Mod) {
             Ok(Args::new().with(format!("at {}", h.name)))
         });
     }
+    m.command("safe_wp", "set a waypoint on the nearest claimed safehouse (or name one)", |g, a| {
+        let name = waypoint_to_claimed(g, a.str(0).map(|w| w.to_lowercase()))?;
+        Ok(Args::new().with(format!("waypoint at {name}")))
+    });
     m.command("safe_diag", "log the game addresses the mod patches and the bytes found there", |g, _| {
         indoor_sprint::log_layout();
         if let Ok(at) = g.player().and_then(|p| p.position()) {
@@ -597,6 +602,40 @@ fn wear_outfit_slot(g: &Game, slot: u8) -> Result<()> {
 
 // ---- actions -----------------------------------------------------------------------------------
 
+/// Sets a map waypoint on a claimed safehouse (the nearest one, or the first whose name matches
+/// `by_name`) and returns the name it chose, for the command's result and the notification.
+fn waypoint_to_claimed(g: &Game, by_name: Option<String>) -> Result<String> {
+    let here = g.player()?.position()?;
+    let claimed: Vec<House> = houses(g).into_iter().filter(|h| owned(g, &h.id)).collect();
+    let chosen = match by_name {
+        Some(want) => claimed
+            .into_iter()
+            .find(|h| h.id == want || h.name.to_lowercase().contains(&want))
+            .ok_or(Error::NotFound)?,
+        None => claimed
+            .into_iter()
+            .min_by(|a, b| a.at.distance(here).partial_cmp(&b.at.distance(here)).unwrap_or(core::cmp::Ordering::Equal))
+            .ok_or(Error::Refused("no claimed safehouse yet (claim one in the menu)"))?,
+    };
+    g.set_waypoint(chosen.at)?;
+    let away = chosen.at.distance(here);
+    g.notify(&format!("Waypoint: {} ({:.0} m)", chosen.name, away))?;
+    viper::log!(
+        "safehouses: waypoint set to {} ({:.2}, {:.2}, {:.2}), {:.0} m away",
+        chosen.name,
+        chosen.at.x,
+        chosen.at.y,
+        chosen.at.z,
+        away
+    );
+    Ok(chosen.name)
+}
+
+/// The menu row's waypoint: the nearest claimed house, telling the player when there is none.
+fn waypoint_to_nearest_claimed(g: &Game) -> Result<()> {
+    waypoint_to_claimed(g, None).map(|_| ())
+}
+
 fn sleep(g: &Game) -> Result<()> {
     let me = g.player()?;
     if me.vehicle()?.is_some() {
@@ -743,13 +782,12 @@ fn log_coordinates(g: &Game) -> Result<()> {
 fn warp_player(g: &Game, s: &Shared, dst: Vec3, msg: &str, trigger: &str) -> Result<()> {
     let me = g.player()?;
     let from = me.position().unwrap_or(dst);
-    let _ = g.clear_help_text();
+    g.withdraw_prompt(PROMPT_LOBBY_WARP);
     me.teleport(dst)?;
     let now = g.now_ms();
     {
         let mut st = s.borrow_mut();
         st.last_warp_ms = now;
-        st.active_trigger_key = None;
         if st.cfg.floor_settle_guard {
             st.pending_settle = Some(PendingSettle {
                 target: dst,
@@ -848,14 +886,11 @@ fn fast_tick(g: &Game, s: &Shared) {
         indoor_sprint::tick(g, &me, in_interior, enabled, &mut st.sprint);
     }
 
-    // 3. Proximity Lobby <-> Room prompts & interact edge detection.
+    // 3. Proximity Lobby <-> Room prompt, offered through VIper's shared prompt table so other
+    //    mods' prompts and the game's own hints take turns instead of overwriting each other.
     let prox_active = s.borrow().cfg.proximity_warps_active();
     if !prox_active {
-        let mut st = s.borrow_mut();
-        if st.active_trigger_key.take().is_some() {
-            let _ = g.clear_help_text();
-        }
-        st.interact_was_down = false;
+        g.withdraw_prompt(PROMPT_LOBBY_WARP);
         return;
     }
 
@@ -865,41 +900,15 @@ fn fast_tick(g: &Game, s: &Shared) {
         let links = lobby_links(g, s);
         fast_travel::detect_warp_trigger(pos, &links)
     });
-
-    let key_e_down = viper::host::focused_window().is_some() && viper::host::async_key_down(b'E' as i32);
-    let context_down = controls::pressed(g, controls::CONTEXT) || controls::just_pressed(g, controls::CONTEXT);
-    let interact_down = key_e_down || context_down;
-
-    let mut do_warp: Option<(WarpTrigger, &'static str)> = None;
-    {
-        let mut st = s.borrow_mut();
-        let in_cooldown = now.saturating_sub(st.last_warp_ms) < WARP_COOLDOWN_MS;
-        let prompt_trig = if in_cooldown { None } else { trigger.as_ref() };
-        let next_key = prompt_trig.map(|t| t.key.clone());
-        if next_key != st.active_trigger_key {
-            match prompt_trig {
-                Some(t) => {
-                    let _ = g.help_text_until_cleared(&t.prompt);
-                }
-                None => {
-                    let _ = g.clear_help_text();
-                }
-            }
-            st.active_trigger_key = next_key;
+    let in_cooldown = now.saturating_sub(s.borrow().last_warp_ms) < WARP_COOLDOWN_MS;
+    match trigger.filter(|_| !in_cooldown) {
+        Some(t) => {
+            // Offered again every tick: it lapses about a second after the last offer.
+            let _ = g.offer_prompt(PROMPT_LOBBY_WARP, &t.label);
         }
-        if let Some(t) = trigger {
-            if interact_down && !st.interact_was_down && !in_cooldown {
-                st.last_warp_ms = now;
-                st.active_trigger_key = None;
-                let src = if key_e_down { "Key::E poll" } else { "INPUT_CONTEXT" };
-                do_warp = Some((t, src));
-            }
+        None => {
+            g.withdraw_prompt(PROMPT_LOBBY_WARP);
         }
-        st.interact_was_down = interact_down;
-    }
-
-    if let Some((t, src)) = do_warp {
-        let _ = warp_player(g, s, t.destination, &t.arrived_msg, src);
     }
 }
 
@@ -983,6 +992,11 @@ impl SafeMenu {
         }
         let near = here.and_then(|h| nearest_owned(g, h, SLEEP_NEAR_HOUSE));
         let near_detail = near.as_ref().map_or("not at a claimed house".to_string(), |h| h.name.clone());
+        let nearest_claimed = here.and_then(|p| nearest(g, p, f32::MAX, true));
+        let nearest_claimed_detail = nearest_claimed.as_ref().map_or("no claimed house yet".to_string(), |h| {
+            let d = here.map_or(0.0, |p| h.at.distance(p));
+            if d >= 1000.0 { format!("{} · {:.1} km", h.name, d / 1000.0) } else { format!("{} · {d:.0} m", h.name) }
+        });
         let links = custom_lobby_links(g);
         let ctx_warp = fast_travel::resolve_contextual_warp(here, &links);
         let cfg = self.state.borrow().cfg;
@@ -998,6 +1012,9 @@ impl SafeMenu {
                 .description("Restore full health and top up ammo for all carried weapons"),
             Row::action("Clear Interior NPCs")
                 .description("Remove NPCs inside your current safehouse floor (within 25 m)"),
+            Row::action("Waypoint to nearest claimed house")
+                .detail(nearest_claimed_detail.clone())
+                .description("Puts a map waypoint on the closest claimed safehouse, wherever you are"),
             Row::action(ctx_warp.menu_label)
                 .detail(ctx_warp.menu_detail)
                 .description("Instant Lobby <-> Room shortcut (skips elevators & stairs; also bindable in Key Bindings)"),
@@ -1121,13 +1138,8 @@ impl SafeMenu {
 
 impl MenuHandler for SafeMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
-        {
-            let mut st = self.state.borrow_mut();
-            st.menu_open = true;
-            if st.active_trigger_key.take().is_some() {
-                let _ = g.clear_help_text();
-            }
-        }
+        g.withdraw_prompt(PROMPT_LOBBY_WARP);
+        self.state.borrow_mut().menu_open = true;
         Ok(self.main_page(g))
     }
 
@@ -1154,22 +1166,22 @@ impl MenuHandler for SafeMenu {
                 let cfg = {
                     let mut st = self.state.borrow_mut();
                     st.cfg.hotel_fast_travel = on;
-                    if !on && st.active_trigger_key.take().is_some() {
-                        let _ = g.clear_help_text();
-                    }
                     st.cfg
                 };
+                if !on {
+                    g.withdraw_prompt(PROMPT_LOBBY_WARP);
+                }
                 let _ = cfg.save(g);
             }
             Event::Toggled { page: PAGE_MAIN, row: ROW_PROMPTS, on } => {
                 let cfg = {
                     let mut st = self.state.borrow_mut();
                     st.cfg.lobby_auto_prompt = on;
-                    if !on && st.active_trigger_key.take().is_some() {
-                        let _ = g.clear_help_text();
-                    }
                     st.cfg
                 };
+                if !on {
+                    g.withdraw_prompt(PROMPT_LOBBY_WARP);
+                }
                 let _ = cfg.save(g);
             }
             Event::Toggled { page: PAGE_MAIN, row: ROW_BLIPS, on } => {
@@ -1194,6 +1206,9 @@ impl MenuHandler for SafeMenu {
                 }
                 ROW_CLEAR_NPCS => {
                     clear_interior_npcs(g)?;
+                }
+                ROW_WAYPOINT => {
+                    waypoint_to_nearest_claimed(g)?;
                 }
                 ROW_INSTANT_WARP => {
                     menu.close();

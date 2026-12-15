@@ -52,12 +52,12 @@ pub struct LobbyRoomLink {
     pub room: Vec3,
 }
 
-/// A resolved proximity trigger zone (for `[E]` / D-Pad Right prompts).
+/// A resolved proximity trigger zone: VIper's button prompt shows `label` while the player stands
+/// in it, and its `[E]` / D-Pad Right action warps to `destination`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WarpTrigger {
     pub key: String,
     pub label: String,
-    pub prompt: String,
     pub destination: Vec3,
     pub arrived_msg: String,
 }
@@ -129,8 +129,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
     let built_ins = [
         (
             "ch4_elev_a",
-            "Ch.4 Hotel Lobby Elevator A",
-            "Press [E] or D-Pad Right to instant-warp to Suite 701",
+            "Warp to Suite 701",
             HOTEL_ELEVATOR_A,
             ELEVATOR_RADIUS,
             HOTEL_SUITE_701,
@@ -138,8 +137,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
         ),
         (
             "ch4_elev_b",
-            "Ch.4 Hotel Lobby Elevator B",
-            "Press [E] or D-Pad Right to instant-warp to Suite 701",
+            "Warp to Suite 701",
             HOTEL_ELEVATOR_B,
             ELEVATOR_RADIUS,
             HOTEL_SUITE_701,
@@ -147,8 +145,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
         ),
         (
             "ch4_hall_door",
-            "7th Floor Hallway Door",
-            "Press [E] or D-Pad Right to enter Suite 701",
+            "Enter Suite 701",
             HOTEL_HALLWAY_DOOR,
             HALLWAY_DOOR_RADIUS,
             HOTEL_SUITE_701,
@@ -156,8 +153,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
         ),
         (
             "ch4_suite_exit",
-            "Suite 701 Exit",
-            "Press [E] or D-Pad Right to instant-warp to Hotel Lobby",
+            "Warp to Hotel Lobby",
             HOTEL_SUITE_701,
             SUITE_EXIT_RADIUS,
             HOTEL_ELEVATOR_B,
@@ -165,7 +161,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
         ),
     ];
 
-    for (key, label, prompt, pos, radius, dst, msg) in built_ins {
+    for (key, label, pos, radius, dst, msg) in built_ins {
         let d = here.distance(pos);
         if d <= radius && best.as_ref().is_none_or(|(bd, _)| d < *bd) {
             best = Some((
@@ -173,7 +169,6 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
                 WarpTrigger {
                     key: key.to_string(),
                     label: label.to_string(),
-                    prompt: prompt.to_string(),
                     destination: dst,
                     arrived_msg: msg.to_string(),
                 },
@@ -188,11 +183,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
                 d_lobby,
                 WarpTrigger {
                     key: format!("custom_lobby_{}", link.house_id),
-                    label: format!("{} Lobby", link.building_name),
-                    prompt: format!(
-                        "Press [E] or D-Pad Right to warp to {}",
-                        link.building_name
-                    ),
+                    label: format!("Warp to {}", link.building_name),
                     destination: link.room,
                     arrived_msg: format!("Warped to {}", link.building_name),
                 },
@@ -204,11 +195,7 @@ pub fn detect_warp_trigger(here: Vec3, custom_links: &[LobbyRoomLink]) -> Option
                 d_room,
                 WarpTrigger {
                     key: format!("custom_room_{}", link.house_id),
-                    label: format!("{} Exit", link.building_name),
-                    prompt: format!(
-                        "Press [E] or D-Pad Right to warp to {} Lobby",
-                        link.building_name
-                    ),
+                    label: format!("Warp to {} Lobby", link.building_name),
                     destination: link.lobby,
                     arrived_msg: format!("Warped to {} Lobby", link.building_name),
                 },
