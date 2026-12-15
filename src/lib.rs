@@ -368,6 +368,13 @@ fn register(m: &mut Mod) {
             Ok(Args::new().with(format!("at {}", h.name)))
         });
     }
+    m.command("safe_diag", "log the game addresses the mod patches and the bytes found there", |g, _| {
+        indoor_sprint::log_layout();
+        if let Ok(at) = g.player().and_then(|p| p.position()) {
+            viper::log!("safehouses: diag from ({:.2}, {:.2}, {:.2})", at.x, at.y, at.z);
+        }
+        Ok(Args::new().with("layout written to viper.log"))
+    });
 }
 
 // ---- data ------------------------------------------------------------------------------------

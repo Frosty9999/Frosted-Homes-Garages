@@ -248,6 +248,62 @@ pub fn hook_bypass_count() -> u32 {
     BYPASS_HITS.load(Ordering::Relaxed)
 }
 
+/// Logs every address this override depends on, with the bytes found there.
+///
+/// The RVAs are pinned to one game build: when the game patches, this is what a player's log
+/// needs to carry so the addresses can be re-derived instead of guessed. Logged by `safe_diag`.
+pub fn log_layout() {
+    viper::log!(
+        "safehouses: game base {:06X}, size {:06X}, sprint_indoors_on={}, hook_owned={}",
+        hooks::game_base(),
+        hooks::game_size(),
+        SPRINT_INDOORS_ON.load(Ordering::Relaxed),
+        HOOK_OWNED.load(Ordering::Acquire),
+    );
+    let checks: [(&str, u32, [u8; 4]); 2] = [
+        ("PedComponent51", RVA_PED_COMP_51, PROLOGUE_PED_COMP_51),
+        ("PedMotionData", RVA_PED_MOTION, PROLOGUE_PED_MOTION),
+    ];
+    for (name, rva, want) in checks {
+        let addr = game_addr(rva);
+        let got: [u8; 4] = if addr >= 0x10000 { unsafe { rd(addr) } } else { [0; 4] };
+        viper::log!(
+            "safehouses: {name} rva {rva:06X} -> {addr:06X}, bytes {got:02X?}, expected {want:02X?}: {}",
+            if got == want { "match" } else { "MISMATCH" },
+        );
+    }
+    let call_site = game_addr(CALL_APPLY_MOTION_IS_SPRINT_BLOCKED);
+    if call_site >= 0x10000 {
+        let bytes: [u8; 5] = unsafe { rd(call_site) };
+        viper::log!(
+            "safehouses: ApplyMotionRestrictions call site {CALL_APPLY_MOTION_IS_SPRINT_BLOCKED:06X} -> {call_site:06X}, bytes {bytes:02X?}, stock {ORIG_CALL_IS_SPRINT_BLOCKED:02X?}: {}",
+            if bytes == ORIG_CALL_IS_SPRINT_BLOCKED {
+                "stock"
+            } else if HOOK_OWNED.load(Ordering::Acquire) {
+                "ours"
+            } else {
+                "another mod's hook"
+            },
+        );
+    }
+    let blocked = game_addr(RVA_IS_SPRINT_BLOCKED);
+    if blocked >= 0x10000 {
+        let head: [u8; 8] = unsafe { rd(blocked) };
+        viper::log!(
+            "safehouses: IsSprintBlocked {:06X} -> {:06X}, first bytes {head:02X?}",
+            RVA_IS_SPRINT_BLOCKED,
+            blocked,
+        );
+    }
+    let mask_addr = game_addr(RVA_GLOBAL_SPRINT_MASK);
+    let mask = unsafe { read_engine_sprint_mask() };
+    viper::log!(
+        "safehouses: sprint mask global {:06X} -> {:06X}, mask {mask:08X?}",
+        RVA_GLOBAL_SPRINT_MASK,
+        mask_addr,
+    );
+}
+
 unsafe fn get_ped_ecs_id(ped: &Ped<'_>) -> Option<u32> {
     let addr = ped.entity().address();
     if addr < 0x10000 {
