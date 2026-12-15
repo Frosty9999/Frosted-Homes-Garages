@@ -36,7 +36,7 @@ use core::cell::RefCell;
 use viper::appearance::{Item, Outfit};
 use viper::button_prompt::{ButtonPrompt, PromptState};
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
-use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, PadButton, Result, Vec3};
+use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, PadButton, Player, Result, Vec3};
 
 use config::Config;
 use fast_travel::{
@@ -78,6 +78,8 @@ const BUILT_IN: &[(&str, &str, f32, f32, f32)] = &[
 
 const SLEEP_NEAR_HOUSE: f32 = 30.0;
 const SLEEP_NEAR_BED: f32 = 3.0;
+/// How near a claimed house the player has to be, inside an interior, for its safe zone to apply.
+const SAFE_ZONE_RADIUS: f32 = 40.0;
 const DRIVEWAY_NEAR: f32 = 60.0;
 /// How long after summoning one car another may be summoned.
 const SUMMON_COOLDOWN_MS: u64 = 3000;
@@ -126,7 +128,8 @@ const H_GARAGE: usize = 5;
 const H_SET_LOBBY: usize = 6;
 const H_CLEAR_LOBBY: usize = 7;
 const H_CLEAR_BED: usize = 8;
-const H_REMOVE: usize = 9;
+const H_SAFE: usize = 9;
+const H_REMOVE: usize = 10;
 
 // Hotel & Lobby Fast Travel subpage rows.
 const HT_CH4_SUITE: usize = 0;
@@ -496,6 +499,11 @@ fn owned(g: &Game, id: &str) -> bool {
 
 fn bed(g: &Game, id: &str) -> Option<Vec3> {
     g.store().get_vec3(&format!("bed.{id}"))
+}
+
+/// Whether a house's safe zone is on: the player's wanted level is cleared while they are inside.
+fn safe_zone(g: &Game, id: &str) -> bool {
+    g.store().get_bool(&format!("safe.{id}")).unwrap_or(false)
 }
 
 /// The player's own note for a house ("north safehouse, has garage").
@@ -1020,9 +1028,34 @@ fn try_proximity_warp(g: &Game, s: &Shared, trigger: &str) {
     let _ = warp_player(g, s, t.destination, &t.arrived_msg, trigger);
 }
 
+/// Clears the player's wanted level while they are inside a claimed house whose safe zone is on.
+///
+/// The zone applies to a claimed house only, and inside an interior: a claimed house on a street
+/// must not clear the police outdoors. The house is the one the player stands in, within
+/// [`SAFE_ZONE_RADIUS`] of its centre.
+fn safe_zone_tick(g: &Game, me: &Player<'_>) {
+    let Ok(level) = me.wanted_level() else { return };
+    if level == 0 {
+        return;
+    }
+    if me.interior().ok().flatten().is_none() {
+        return;
+    }
+    let Ok(here) = me.position() else { return };
+    let Some(h) = nearest_owned(g, here, SAFE_ZONE_RADIUS) else { return };
+    if !safe_zone(g, &h.id) {
+        return;
+    }
+    if me.clear_wanted_level().is_ok() {
+        viper::log!("safehouses: safe zone at {} cleared wanted level {level}", h.name);
+        let _ = g.notify(&format!("Safe zone: wanted level cleared at {}", h.name));
+    }
+}
+
 fn fast_tick(g: &Game, s: &Shared) {
     let Ok(me) = g.player() else { return };
     let now = g.now_ms();
+    safe_zone_tick(g, &me);
 
     // 1. Interior floor settle guard (prevents falling through slowly streaming floors after warp).
     let settle_action = {
@@ -1443,6 +1476,8 @@ impl SafeMenu {
                 .description("Pair your current spot as this safehouse's ground-floor lobby for instant Lobby <-> Room warps"),
             Row::action("Forget the lobby link").detail(if has_lobby { "set" } else { "none" }),
             Row::action("Forget the bed").detail(if bed(g, &h.id).is_some() { "set" } else { "none" }),
+            Row::toggle("Safe zone", safe_zone(g, &h.id))
+                .description("Clear your wanted level while you're inside this claimed house"),
         ];
         if h.custom {
             rows.push(Row::action("Remove this house"));
@@ -1787,6 +1822,16 @@ impl MenuHandler for SafeMenu {
                 update_blip(g, &self.state, &h);
                 g.notify(&if on { format!("{} is yours", h.name) } else { format!("{} released", h.name) })?;
             }
+            Event::Toggled { page: PAGE_HOUSE, row: H_SAFE, on } => {
+                let Some(h) = self.state.borrow().open.clone() else { return Ok(()) };
+                g.store().set(&format!("safe.{}", h.id), on)?;
+                viper::log!("safehouses: safe zone at {} {}", h.name, if on { "on" } else { "off" });
+                let _ = g.notify(&if on {
+                    format!("Safe zone on at {}", h.name)
+                } else {
+                    format!("Safe zone off at {}", h.name)
+                });
+            }
             Event::Selected { page: PAGE_HOUSE, row } => {
                 let Some(h) = self.state.borrow().open.clone() else { return Ok(()) };
                 match row {
@@ -1850,7 +1895,7 @@ impl MenuHandler for SafeMenu {
                     }
                     H_REMOVE if h.custom => {
                         garage::clear(g, &h.id);
-                        for k in ["house", "owned", "bed", "lobby", "note", "blip"] {
+                        for k in ["house", "owned", "bed", "lobby", "note", "blip", "safe"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
                         links_changed(&self.state);
