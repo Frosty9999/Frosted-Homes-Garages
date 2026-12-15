@@ -4,6 +4,12 @@ Use any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: 
 
 A [VIper](https://github.com/viper-community/viper) mod for GTA VI. Install it from the mod store in the VIper launcher.
 
+This repository is a GPL-3.0-or-later fork of
+[viper-mods/mod-safehouses](https://github.com/viper-mods/mod-safehouses): same features, plus the
+fixes noted in `CHANGELOG.md`. Console command `safe_diag` writes every game address the sprint
+override patches, with the bytes found there, to `viper.log` — run it after a game patch and the
+addresses can be re-targeted from the log.
+
 ## Features
 
 - **Sprint Indoors (ON by default):** Bypass GTA VI's forced indoor slow-walk inside safehouses, hotels, apartments, and interiors. Toggle in-game, via `safe_sprint`, via optional Key Binding (`toggle_sprint_indoors`), or in the Launcher Settings UI.

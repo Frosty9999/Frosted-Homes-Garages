@@ -13,7 +13,7 @@
 //!   `mods/viper-safehouses/settings.toml`.
 //!
 //! Console commands: `safe_list`, `safe_sleep`, `safe_go name`, `safe_heal`, `safe_clear`,
-//! `safe_suite`, `safe_lobby`, `safe_warp`, `safe_sprint [on|off]`.
+//! `safe_suite`, `safe_lobby`, `safe_warp`, `safe_sprint [on|off]`, `safe_diag`.
 
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(test, allow(dead_code))]
