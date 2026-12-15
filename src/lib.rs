@@ -1144,7 +1144,7 @@ fn update_blip(g: &Game, s: &Shared, h: &House) {
         .find(|b| b.house == h.id)
         .cloned();
     let icon = house_icon(g, &h.id).map(|i| (i.kind, i.layered));
-    let marker = match existing {
+    let marker = match existing.as_ref() {
         Some(entry) if g.blip_exists(entry.marker) => entry.marker,
         // A blip the game dropped (or none yet): make one.
         _ => match g.add_blip(BlipType::LOCATION, h.at) {
