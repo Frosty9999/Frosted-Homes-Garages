@@ -17,7 +17,7 @@ addresses can be re-targeted from the log.
   - Built-in for **Ch.4 Hotel** (Lobby Elevators A/B & Lobby zone `<->` Suite 701 & 7th-Floor Hallway Door).
   - Pair **any** built-in motel/apartment or custom safehouse with a ground-floor lobby entrance (*Hotel & Lobby Fast Travel* submenu or *Link lobby entrance here* on any house).
   - Contextual one-click menu action, proximity `[E]` / D-Pad Right prompts, optional Key Binding (`hotel_lobby_room_warp`), and console command (`safe_warp`), protected by an interior floor settle guard.
-- **Safehouse Amenities:** Claim any house for map blips, Sleep & Autosave (+8 hours + heal), Wardrobe (3 persistent outfit slots + live clothes editor), Heal & Ammo Refill, Clear Interior NPCs, custom bed positions, and persistent Driveway Cars.
+- **Safehouse Amenities:** Claim any house for readable map blips, notes and icons, a per-house safe zone, a Travel page between claimed houses, Sleep & Autosave (+8 hours + heal), Wardrobe (3 persistent outfit slots + live clothes editor with real item names), Heal & Ammo Refill, Clear Interior NPCs, custom bed positions, and garages of named cars.
 
 ## Building
 

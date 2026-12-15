@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.4.0
+
+- **New: Travel page** — every claimed safehouse nearest first with its distance and a one-key jump. Works anywhere on the map, refuses while you're in a vehicle, and goes through the same warp path and floor settle guard as the hotel warps.
+- **New: Garages** — several named cars per safehouse (up to 16, one per lot space): keep the car you're in under a name, bring one to you, or forget one. Each car keeps its model, position, heading, tint, dirt and custom items, comes back in its own space when you arrive, and is removed when you leave the area. Saves with the old single `drive.<id>` car still load.
+- **New: per-house note and map icon, and readable map blips** — each house can have a note and an icon from the game's blip table; blips say what each place is (hotel, motel, apartment, story safehouse or a spot you added, each with its own colour), unclaimed houses flash, a claimed house with cars gets an area blip over its lot, a car put back gets a blip that follows it, and claiming a house re-dresses its blip in place instead of rebuilding every blip.
+- **New: per-house safe zone** — clears your wanted level while you're inside that claimed house.
+- **New: real clothing names in the wardrobe editor** — the Current Clothes page names each piece and groups it by body slot, falling back to the hash when the game has no name for it.
+- **Improved: menus use VIper's button prompts** (keyboard `E`, controller D-pad Right), so the lobby prompt and other mods' prompts and hints take turns instead of overwriting each other, and the menu is registered through VIper's menu list so the launcher assigns its own free key.
+- **Fixed: sleep lands on the right day** — sleeping at 20:00 used to leave you at 04:00 the same day; the date now rolls over at midnight.
+- **Fixed: clearing interior NPCs** now only removes people inside an interior, so a claimed house on a street no longer empties the sidewalk.
+- **Fixed: the 30 ms tick** caches the lobby links and house list instead of rebuilding them every tick, `nearby_vehicles` is queried once per pass rather than once per house, and duplicate lines in `houses.txt` are added once.
+- **New console command `safe_diag`** — writes every game address the sprint override patches, the hook site's state and the sprint mask to `viper.log`.
+
 ## v0.3.0
 
 - **New: Sprint Indoors** (ON by default) — jog and sprint freely inside safehouses, hotels, apartments, and interiors without being forced into a slow walk. Coexists cleanly with other indoor mods and reverts cleanly on toggle/unload.
