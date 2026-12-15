@@ -1,33 +1,28 @@
 //! Safehouses: use the story safehouses, motels, enterable houses, and Chapter 4 Hotel (Suite 701)
 //! as your own.
 //!
-//! The menu key the launcher assigns (F9 when it has none) opens the menu. Every known house is listed (nearest first); open one to claim it,
-//! go there or put a waypoint on it. A claimed house:
+//! Features:
+//! - **Sprint Indoors** (ON by default): jog and sprint freely inside safehouses, hotels,
+//!   apartments, and interiors without being forced into a slow walk.
+//! - **Instant Hotel Lobby <-> Room Fast Travel** (ON by default): skip elevators and stairs
+//!   between hotel/apartment lobbies and upstairs rooms — built-in for Chapter 4 Hotel (Suite 701
+//!   <-> Ground Floor Lobby) plus linkable on any built-in or custom safehouse!
+//! - **Sleep & Save**, **Wardrobe** (3 persistent outfit slots + live clothes editor), **Heal &
+//!   Ammo Refill**, **Clear Interior NPCs**, **Map Blips**, and **Driveway Vehicle Persistence**.
+//! - **Launcher Settings UI** (`viper_safehouses.ui.html`) synced with
+//!   `mods/viper-safehouses/settings.toml`.
 //!
-//! - gets a map blip (switch them off in the menu);
-//! - lets you **Sleep & save** within 30 m of it (or 3 m of its bed, once you record one): the
-//!   clock moves 8 hours on, you are healed and the game autosaves;
-//! - provides **Wardrobe / Outfit**, **Heal & Refill**, and **Clear Interior NPCs** amenities;
-//! - keeps a **driveway car**: park a car near it and pick "Park this car here". From then on,
-//!   coming within 120 m puts that car back on the spot when it isn't there.
-//!
-//! **Chapter 4 Hotel (Suite 701)** is claimed by default so it works even in Chapter 5 when the
-//! native lobby elevators, Suite 701 front door, and interior bed/wardrobe triggers are disabled:
-//! - Walk up to Ground Floor Elevator A or B, the 7th floor hallway door, or the inside entrance
-//!   of Suite 701 and press the Context/Interact key (`E` / D-Pad Right) to warp between the lobby
-//!   and Suite 701, or use the Safehouses menu ("Take Elevator to Lobby" / fast travel).
-//!
-//! Houses that aren't in the list can be added where you stand ("Add this spot as a safehouse"),
-//! and "Log coordinates" writes every custom house, bed and driveway to `viper.log` in a form that
-//! can be pasted into `houses.txt` (in the mod's folder: `name x y z` per line), so mapped houses
-//! can be shared. Everything else is kept in the mod's store between sessions.
-//!
-//! Console commands (with the console mod): `safe_list`, `safe_sleep`, `safe_go name`,
-//! `safe_heal`, `safe_clear`, `safe_suite`, `safe_lobby`.
+//! Console commands: `safe_list`, `safe_sleep`, `safe_go name`, `safe_heal`, `safe_clear`,
+//! `safe_suite`, `safe_lobby`, `safe_warp`, `safe_sprint [on|off]`.
 
-#![no_std]
+#![cfg_attr(not(test), no_std)]
+#![cfg_attr(test, allow(dead_code))]
 
 extern crate alloc;
+
+mod config;
+mod fast_travel;
+mod indoor_sprint;
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -40,14 +35,14 @@ use viper::controls;
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
 use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, Result, Vec3};
 
-const HOTEL_SUITE_ID: &str = "ch4_hotel_suite_701";
-const HOTEL_LOBBY_ID: &str = "ch4_hotel_lobby";
+use config::Config;
+use fast_travel::{
+    LobbyRoomLink, PendingSettle, WarpTrigger, FLOOR_SETTLE_WINDOW_MS, HOTEL_ELEVATOR_B,
+    HOTEL_LOBBY_ID, HOTEL_SUITE_701, HOTEL_SUITE_ID, WARP_COOLDOWN_MS,
+};
+use indoor_sprint::IndoorSprintState;
 
-/// Verified in-game coordinates for Chapter 4 Hotel (Suite 701).
-const HOTEL_ELEVATOR_A: Vec3 = Vec3::new(1945.09, 1586.60, 4.54);
-const HOTEL_ELEVATOR_B: Vec3 = Vec3::new(1987.31, 1588.54, 4.54);
-const HOTEL_HALLWAY_DOOR: Vec3 = Vec3::new(1999.33, 1585.46, 25.72);
-const HOTEL_SUITE_701: Vec3 = Vec3::new(2001.47, 1588.82, 25.72);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Interiors the game has for safehouses, motels and houses (interior position, not the door).
 const BUILT_IN: &[(&str, &str, f32, f32, f32)] = &[
@@ -87,37 +82,44 @@ const CLEAR_NPC_RADIUS: f32 = 25.0;
 const CLEAR_NPC_MAX_DZ: f32 = 4.0;
 const SLEEP_HOURS: u32 = 8;
 
-const ELEVATOR_RADIUS: f32 = 3.5;
-const HALLWAY_DOOR_RADIUS: f32 = 2.5;
-const SUITE_EXIT_RADIUS: f32 = 2.5;
-const WARP_COOLDOWN_MS: u64 = 2500;
-
 const PAGE_MAIN: u32 = 1;
 const PAGE_HOUSE: u32 = 2;
 const PAGE_WARDROBE: u32 = 3;
 const PAGE_CLOTHES: u32 = 4;
+const PAGE_HOTEL_TRAVEL: u32 = 5;
 
 // Main page rows before the house list.
 const ROW_SLEEP: usize = 0;
 const ROW_WARDROBE: usize = 1;
 const ROW_HEAL: usize = 2;
 const ROW_CLEAR_NPCS: usize = 3;
-const ROW_ELEVATOR: usize = 4;
-const ROW_PARK: usize = 5;
-const ROW_BED: usize = 6;
-const ROW_ADD: usize = 7;
-const ROW_BLIPS: usize = 8;
-const ROW_PROMPTS: usize = 9;
-const ROW_LOG: usize = 10;
-const ROW_HOUSES: usize = 11;
+const ROW_INSTANT_WARP: usize = 4;
+const ROW_HOTEL_TRAVEL: usize = 5;
+const ROW_SPRINT_INDOORS: usize = 6;
+const ROW_HOTEL_FT_TOGGLE: usize = 7;
+const ROW_PROMPTS: usize = 8;
+const ROW_BLIPS: usize = 9;
+const ROW_PARK: usize = 10;
+const ROW_BED: usize = 11;
+const ROW_ADD: usize = 12;
+const ROW_LOG: usize = 13;
+const ROW_HOUSES: usize = 14;
 
 // House page rows.
 const H_CLAIM: usize = 0;
 const H_GO: usize = 1;
 const H_WAYPOINT: usize = 2;
-const H_CLEAR_CAR: usize = 3;
-const H_CLEAR_BED: usize = 4;
-const H_REMOVE: usize = 5;
+const H_SET_LOBBY: usize = 3;
+const H_CLEAR_LOBBY: usize = 4;
+const H_CLEAR_CAR: usize = 5;
+const H_CLEAR_BED: usize = 6;
+const H_REMOVE: usize = 7;
+
+// Hotel & Lobby Fast Travel subpage rows.
+const HT_CH4_SUITE: usize = 0;
+const HT_CH4_LOBBY: usize = 1;
+const HT_LINK_NEAREST: usize = 2;
+const HT_CUSTOM_START: usize = 3;
 
 // Wardrobe page rows.
 const W_CLOTHES: usize = 0;
@@ -143,58 +145,13 @@ struct Driveway {
     heading: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum WarpZone {
-    LobbyElevatorA,
-    LobbyElevatorB,
-    HallwayDoor,
-    SuiteExit,
-}
-
-impl WarpZone {
-    fn label(self) -> &'static str {
-        match self {
-            WarpZone::LobbyElevatorA => "Lobby Elevator A",
-            WarpZone::LobbyElevatorB => "Lobby Elevator B",
-            WarpZone::HallwayDoor => "7th Floor Hallway Door",
-            WarpZone::SuiteExit => "Suite 701 Exit",
-        }
-    }
-
-    fn prompt(self) -> &'static str {
-        match self {
-            WarpZone::LobbyElevatorA | WarpZone::LobbyElevatorB => {
-                "Press [E] or D-Pad Right to take elevator to Suite 701"
-            }
-            WarpZone::HallwayDoor => "Press [E] or D-Pad Right to enter Suite 701",
-            WarpZone::SuiteExit => "Press [E] or D-Pad Right to take elevator to Lobby",
-        }
-    }
-
-    fn destination(self) -> Vec3 {
-        match self {
-            WarpZone::LobbyElevatorA | WarpZone::LobbyElevatorB | WarpZone::HallwayDoor => {
-                HOTEL_SUITE_701
-            }
-            WarpZone::SuiteExit => HOTEL_ELEVATOR_B,
-        }
-    }
-
-    fn arrived_msg(self) -> &'static str {
-        match self {
-            WarpZone::LobbyElevatorA | WarpZone::LobbyElevatorB => {
-                "Arrived at Ch.4 Hotel - Suite 701"
-            }
-            WarpZone::HallwayDoor => "Entered Ch.4 Hotel - Suite 701",
-            WarpZone::SuiteExit => "Took elevator to Ch.4 Hotel - Lobby",
-        }
-    }
-}
-
-#[derive(Default)]
 struct State {
+    cfg: Config,
+    sprint: IndoorSprintState,
     /// Houses shown on the main page, in row order (nearest first when the page was built).
     listed: Vec<House>,
+    /// Custom lobby<->room links shown on the Hotel Fast Travel page.
+    listed_links: Vec<LobbyRoomLink>,
     /// The house whose page is open.
     open: Option<House>,
     /// Blips we placed, so they can be removed.
@@ -203,36 +160,74 @@ struct State {
     visited: Vec<(String, bool)>,
     /// Whether the Safehouses menu is currently open.
     menu_open: bool,
-    /// Currently active proximity warp zone (for HUD prompt management).
-    active_zone: Option<WarpZone>,
+    /// Currently active proximity warp trigger key (for HUD prompt management).
+    active_trigger_key: Option<String>,
     /// Edge-detection state for the polled Keyboard E / Controller Context interact inputs.
     interact_was_down: bool,
     /// Timestamp (ms) of the last proximity warp to prevent bounce-back.
     last_warp_ms: u64,
+    /// Active post-warp interior floor settle guard.
+    pending_settle: Option<PendingSettle>,
     /// Snapshot of what the player wore when opening the Clothes subpage.
     wardrobe_before: Option<Outfit>,
     /// Items currently listed on the Clothes subpage.
     wardrobe_items: Vec<Item>,
 }
 
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            cfg: Config::default(),
+            sprint: IndoorSprintState::default(),
+            listed: Vec::new(),
+            listed_links: Vec::new(),
+            open: None,
+            blips: Vec::new(),
+            visited: Vec::new(),
+            menu_open: false,
+            active_trigger_key: None,
+            interact_was_down: false,
+            last_warp_ms: 0,
+            pending_settle: None,
+            wardrobe_before: None,
+            wardrobe_items: Vec::new(),
+        }
+    }
+}
+
 type Shared = Rc<RefCell<State>>;
 
+#[cfg(not(test))]
 viper::register!(register);
 
 fn register(m: &mut Mod) {
     m.author("VIper").description(
-        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sleep & save, wardrobe, heal/refill, NPC clearing, elevator warps, driveway cars",
+        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, driveway cars",
     );
     let state: Shared = Rc::new(RefCell::new(State::default()));
 
     let s = state.clone();
     m.on_start(move |g| {
         let added = import_file(g);
+        let cfg = Config::load(g);
+        {
+            let mut st = s.borrow_mut();
+            st.cfg = cfg;
+            indoor_sprint::init(&mut st.sprint, cfg.sprint_indoors);
+        }
+        let st_snap = s.borrow().sprint;
         viper::log!(
-            "safehouses: {} house(s), {} claimed{}",
+            "safehouses: v{} ready ({} house(s), {} claimed{}, sprint_indoors={}, sprint_sig={}, sprint_hook={}, sprint_shared={}, hotel_ft={}, prompts={})",
+            VERSION,
             houses(g).len(),
             houses(g).iter().filter(|h| owned(g, &h.id)).count(),
-            if added > 0 { format!(", {added} added from houses.txt") } else { String::new() }
+            if added > 0 { format!(", {added} added from houses.txt") } else { String::new() },
+            cfg.sprint_indoors,
+            st_snap.sig_ok,
+            st_snap.hook_owned,
+            st_snap.hook_shared_with_other_mod,
+            cfg.hotel_fast_travel,
+            cfg.lobby_auto_prompt,
         );
         refresh_blips(g, &s);
 
@@ -242,9 +237,9 @@ fn register(m: &mut Mod) {
             Ok(Flow::Continue)
         });
 
-        let s_prox = s.clone();
+        let s_tick = s.clone();
         g.every(30, move |g| {
-            proximity_tick(g, &s_prox);
+            fast_tick(g, &s_tick);
             Ok(Flow::Continue)
         });
 
@@ -255,9 +250,11 @@ fn register(m: &mut Mod) {
     m.on_unload(move |g| {
         clear_blips(g, &s);
         let mut st = s.borrow_mut();
-        if st.active_zone.take().is_some() {
+        indoor_sprint::shutdown(&mut st.sprint);
+        if st.active_trigger_key.take().is_some() {
             let _ = g.clear_help_text();
         }
+        st.pending_settle = None;
         if let Some(o) = st.wardrobe_before.take() {
             o.release(g);
         }
@@ -271,8 +268,27 @@ fn register(m: &mut Mod) {
         Ok(())
     });
 
-    // The launcher gives the menu a free key; F9 applies only when it has none. A plain key: with
-    // Keyboard and Mouse Settings the earlier Shift+Home also sprinted, and Home is VIper VR's.
+    // Optional rebindable hotkeys (unbound by default so they never collide with other mods).
+    {
+        let s_warp = state.clone();
+        m.unbound_action("hotel_lobby_room_warp", move |g| {
+            trigger_contextual_warp(g, &s_warp, "hotkey")
+        });
+    }
+    {
+        let s_sprint = state.clone();
+        m.unbound_action("toggle_sprint_indoors", move |g| {
+            let next = !s_sprint.borrow().cfg.sprint_indoors;
+            set_sprint_indoors(g, &s_sprint, next)?;
+            g.notify(if next {
+                "Safehouses: Sprint Indoors ON"
+            } else {
+                "Safehouses: Sprint Indoors OFF (vanilla indoor walk)"
+            })
+        });
+    }
+
+    // The launcher gives the menu a free key; F9 applies only when it has none.
     m.menu(Key::F9, SafeMenu { state: state.clone() });
 
     m.command("safe_list", "the houses and which are claimed", |g, _| {
@@ -294,25 +310,57 @@ fn register(m: &mut Mod) {
         let n = clear_interior_npcs(g)?;
         Ok(Args::new().with(format!("cleared {n} NPCs")))
     });
-    m.command("safe_suite", "warp inside Ch.4 Hotel Suite 701", |g, _| {
-        g.player()?.teleport(HOTEL_SUITE_701)?;
-        let _ = g.notify("Warped to Ch.4 Hotel - Suite 701");
-        Ok(Args::new().with("at Ch.4 Hotel - Suite 701"))
-    });
-    m.command("safe_lobby", "take elevator to Ch.4 Hotel Lobby", |g, _| {
-        g.player()?.teleport(HOTEL_ELEVATOR_B)?;
-        let _ = g.notify("Took elevator to Ch.4 Hotel - Lobby");
-        Ok(Args::new().with("at Ch.4 Hotel - Lobby"))
-    });
-    m.command("safe_go", "name: teleport to a house", |g, a| {
-        let want = a.str(0).ok_or(Error::InvalidArgument("safe_go name"))?.to_lowercase();
-        let h = houses(g)
-            .into_iter()
-            .find(|h| h.id == want || h.name.to_lowercase().contains(&want))
-            .ok_or(Error::NotFound)?;
-        g.player()?.teleport(h.at)?;
-        Ok(Args::new().with(format!("at {}", h.name)))
-    });
+    {
+        let s_suite = state.clone();
+        m.command("safe_suite", "warp inside Ch.4 Hotel Suite 701", move |g, _| {
+            warp_player(g, &s_suite, HOTEL_SUITE_701, "Warped to Ch.4 Hotel - Suite 701", "safe_suite")?;
+            Ok(Args::new().with("at Ch.4 Hotel - Suite 701"))
+        });
+    }
+    {
+        let s_lobby = state.clone();
+        m.command("safe_lobby", "instant-warp to Ch.4 Hotel Lobby", move |g, _| {
+            warp_player(g, &s_lobby, HOTEL_ELEVATOR_B, "Warped down to Ch.4 Hotel - Lobby", "safe_lobby")?;
+            Ok(Args::new().with("at Ch.4 Hotel - Lobby"))
+        });
+    }
+    {
+        let s_warp = state.clone();
+        m.command("safe_warp", "instant contextual Lobby <-> Room fast travel", move |g, _| {
+            trigger_contextual_warp(g, &s_warp, "safe_warp")?;
+            Ok(Args::new().with("warped"))
+        });
+    }
+    {
+        let s_sprint = state.clone();
+        m.command("safe_sprint", "toggle or set Sprint Indoors (on|off)", move |g, a| {
+            let next = a
+                .str(0)
+                .and_then(config::parse_bool_arg)
+                .unwrap_or_else(|| !s_sprint.borrow().cfg.sprint_indoors);
+            set_sprint_indoors(g, &s_sprint, next)?;
+            let st = s_sprint.borrow().sprint;
+            Ok(Args::new().with(format!(
+                "sprint_indoors={} hook_owned={} bypass_hits={} ticks_lifted={}",
+                next,
+                st.hook_owned,
+                indoor_sprint::hook_bypass_count(),
+                st.ticks_lifted
+            )))
+        });
+    }
+    {
+        let s_go = state.clone();
+        m.command("safe_go", "name: teleport to a house", move |g, a| {
+            let want = a.str(0).ok_or(Error::InvalidArgument("safe_go name"))?.to_lowercase();
+            let h = houses(g)
+                .into_iter()
+                .find(|h| h.id == want || h.name.to_lowercase().contains(&want))
+                .ok_or(Error::NotFound)?;
+            warp_player(g, &s_go, h.at, &format!("At {}", h.name), "safe_go")?;
+            Ok(Args::new().with(format!("at {}", h.name)))
+        });
+    }
 }
 
 // ---- data ------------------------------------------------------------------------------------
@@ -320,10 +368,14 @@ fn register(m: &mut Mod) {
 fn houses(g: &Game) -> Vec<House> {
     let mut out: Vec<House> = BUILT_IN
         .iter()
-        .map(|&(id, name, x, y, z)| House { id: id.to_string(), name: name.to_string(), at: Vec3::new(x, y, z), custom: false })
+        .map(|&(id, name, x, y, z)| House {
+            id: id.to_string(),
+            name: name.to_string(),
+            at: Vec3::new(x, y, z),
+            custom: false,
+        })
         .collect();
     for (id, v) in g.store().with_prefix("house.") {
-        // "x y z name with spaces"
         let mut w = v.splitn(4, ' ');
         let (Some(x), Some(y), Some(z)) = (w.next(), w.next(), w.next()) else { continue };
         let (Ok(x), Ok(y), Ok(z)) = (x.parse::<f32>(), y.parse::<f32>(), z.parse::<f32>()) else { continue };
@@ -333,12 +385,26 @@ fn houses(g: &Game) -> Vec<House> {
     out
 }
 
-fn owned(g: &Game, id: &str) -> bool {
-    g.store().get_bool(&format!("owned.{id}")).unwrap_or(id == HOTEL_SUITE_ID)
+fn custom_lobby_links(g: &Game) -> Vec<LobbyRoomLink> {
+    let mut links = Vec::new();
+    for h in houses(g) {
+        if h.id == HOTEL_SUITE_ID || h.id == HOTEL_LOBBY_ID {
+            continue;
+        }
+        if let Some(lobby) = fast_travel::custom_lobby(g, &h.id) {
+            links.push(LobbyRoomLink {
+                house_id: h.id,
+                building_name: h.name,
+                lobby,
+                room: h.at,
+            });
+        }
+    }
+    links
 }
 
-fn prompts_on(g: &Game) -> bool {
-    g.store().get_bool("hotel_prompts").unwrap_or(true)
+fn owned(g: &Game, id: &str) -> bool {
+    g.store().get_bool(&format!("owned.{id}")).unwrap_or(id == HOTEL_SUITE_ID)
 }
 
 fn bed(g: &Game, id: &str) -> Option<Vec3> {
@@ -357,7 +423,6 @@ fn driveway(g: &Game, id: &str) -> Option<Driveway> {
     })
 }
 
-/// The claimed house nearest to `at` within `radius`, if any.
 fn nearest_owned(g: &Game, at: Vec3, radius: f32) -> Option<House> {
     nearest(g, at, radius, true)
 }
@@ -414,6 +479,26 @@ fn import_file(g: &Game) -> usize {
         }
     }
     added
+}
+
+// ---- settings helpers ------------------------------------------------------------------------
+
+fn set_sprint_indoors(g: &Game, s: &Shared, on: bool) -> Result<()> {
+    let cfg = {
+        let mut st = s.borrow_mut();
+        st.cfg.sprint_indoors = on;
+        indoor_sprint::set_enabled(on, &mut st.sprint);
+        st.cfg
+    };
+    let _ = cfg.save(g);
+    viper::log!(
+        "safehouses: sprint_indoors={} (hook_owned={}, bypass_hits={}, ticks_lifted={})",
+        on,
+        s.borrow().sprint.hook_owned,
+        indoor_sprint::hook_bypass_count(),
+        s.borrow().sprint.ticks_lifted,
+    );
+    Ok(())
 }
 
 // ---- wardrobe persistence --------------------------------------------------------------------
@@ -570,15 +655,35 @@ fn record_bed(g: &Game) -> Result<()> {
     g.notify(&format!("Bed recorded for {}", house.name))
 }
 
+fn link_lobby_for_nearest(g: &Game) -> Result<()> {
+    let at = g.player()?.position()?;
+    let house = nearest(g, at, 120.0, false)
+        .filter(|h| h.id != HOTEL_SUITE_ID && h.id != HOTEL_LOBBY_ID)
+        .ok_or(Error::Refused("no safehouse within 120 m to link a lobby entrance"))?;
+    fast_travel::set_custom_lobby(g, &house.id, at)?;
+    viper::log!(
+        "safehouses: linked lobby for {} ({}) at ({:.2}, {:.2}, {:.2})",
+        house.name,
+        house.id,
+        at.x,
+        at.y,
+        at.z
+    );
+    g.notify(&format!("Linked lobby entrance for {}", house.name))
+}
+
 fn log_coordinates(g: &Game) -> Result<()> {
     viper::log!("safehouses: ---- houses.txt (custom houses) ----");
     for h in houses(g).iter().filter(|h| h.custom) {
         viper::log!("{} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), h.at.x, h.at.y, h.at.z);
     }
-    viper::log!("safehouses: ---- beds and driveways ----");
+    viper::log!("safehouses: ---- beds, lobbies and driveways ----");
     for h in houses(g) {
         if let Some(b) = bed(g, &h.id) {
             viper::log!("bed {} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), b.x, b.y, b.z);
+        }
+        if let Some(l) = fast_travel::custom_lobby(g, &h.id) {
+            viper::log!("lobby {} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), l.x, l.y, l.z);
         }
         if let Some(d) = driveway(g, &h.id) {
             viper::log!("driveway {} {:.2} {:.2} {:.2} heading {:.3}", h.name.replace(' ', "_"), d.at.x, d.at.y, d.at.z, d.heading);
@@ -590,132 +695,172 @@ fn log_coordinates(g: &Game) -> Result<()> {
     g.notify("Coordinates written to viper.log")
 }
 
-// ---- proximity elevator & door warps ---------------------------------------------------------
+// ---- instant lobby <-> room warps & indoor sprint 30 ms tick ---------------------------------
 
-fn detect_warp_zone(here: Vec3) -> Option<WarpZone> {
-    let candidates = [
-        (WarpZone::LobbyElevatorA, HOTEL_ELEVATOR_A, ELEVATOR_RADIUS),
-        (WarpZone::LobbyElevatorB, HOTEL_ELEVATOR_B, ELEVATOR_RADIUS),
-        (WarpZone::HallwayDoor, HOTEL_HALLWAY_DOOR, HALLWAY_DOOR_RADIUS),
-        (WarpZone::SuiteExit, HOTEL_SUITE_701, SUITE_EXIT_RADIUS),
-    ];
-    candidates
-        .into_iter()
-        .map(|(zone, pos, radius)| (zone, here.distance(pos), radius))
-        .filter(|&(_, dist, radius)| dist <= radius)
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal))
-        .map(|(zone, _, _)| zone)
+fn warp_player(g: &Game, s: &Shared, dst: Vec3, msg: &str, trigger: &str) -> Result<()> {
+    let me = g.player()?;
+    let from = me.position().unwrap_or(dst);
+    let _ = g.clear_help_text();
+    me.teleport(dst)?;
+    let now = g.now_ms();
+    {
+        let mut st = s.borrow_mut();
+        st.last_warp_ms = now;
+        st.active_trigger_key = None;
+        if st.cfg.floor_settle_guard {
+            st.pending_settle = Some(PendingSettle {
+                target: dst,
+                until_ms: now.saturating_add(FLOOR_SETTLE_WINDOW_MS),
+                rescues: 0,
+            });
+        }
+    }
+    viper::log!(
+        "safehouses: warp via {} ({:.2}, {:.2}, {:.2}) -> ({:.2}, {:.2}, {:.2}): {}",
+        trigger,
+        from.x,
+        from.y,
+        from.z,
+        dst.x,
+        dst.y,
+        dst.z,
+        msg,
+    );
+    let _ = g.notify(msg);
+    Ok(())
+}
+
+fn trigger_contextual_warp(g: &Game, s: &Shared, trigger: &str) -> Result<()> {
+    if !s.borrow().cfg.hotel_fast_travel {
+        return g.notify("Hotel Lobby <-> Room Fast Travel is OFF (enable in Safehouses menu)");
+    }
+    let me = g.player()?;
+    if me.vehicle()?.is_some() {
+        return g.notify("Exit your vehicle to use Lobby <-> Room Fast Travel");
+    }
+    let here = me.position().ok();
+    let links = custom_lobby_links(g);
+    let warp = fast_travel::resolve_contextual_warp(here, &links);
+    warp_player(g, s, warp.destination, &warp.arrived_msg, trigger)
 }
 
 fn try_proximity_warp(g: &Game, s: &Shared, trigger: &str) {
-    if !prompts_on(g) || s.borrow().menu_open {
-        return;
+    {
+        let st = s.borrow();
+        if !st.cfg.proximity_warps_active() || st.menu_open {
+            return;
+        }
     }
     let Ok(me) = g.player() else { return };
     if me.vehicle().ok().flatten().is_some() {
         return;
     }
     let Ok(here) = me.position() else { return };
-    let Some(z) = detect_warp_zone(here) else { return };
+    let links = custom_lobby_links(g);
+    let Some(t) = fast_travel::detect_warp_trigger(here, &links) else { return };
     let now = g.now_ms();
-    {
-        let mut st = s.borrow_mut();
-        if now.saturating_sub(st.last_warp_ms) < WARP_COOLDOWN_MS {
-            return;
-        }
-        st.last_warp_ms = now;
-        st.active_zone = None;
+    if now.saturating_sub(s.borrow().last_warp_ms) < WARP_COOLDOWN_MS {
+        return;
     }
-    execute_warp(g, &me, z, here, trigger);
+    let _ = warp_player(g, s, t.destination, &t.arrived_msg, trigger);
 }
 
-fn execute_warp(g: &Game, me: &viper::Player<'_>, z: WarpZone, from: Vec3, trigger: &str) {
-    let dst = z.destination();
-    let _ = g.clear_help_text();
-    match me.teleport(dst) {
-        Ok(()) => {
-            viper::log!(
-                "safehouses: proximity warp triggered via {} at {} ({:.2}, {:.2}, {:.2}) -> ({:.2}, {:.2}, {:.2}): {}",
-                trigger,
-                z.label(),
-                from.x,
-                from.y,
-                from.z,
-                dst.x,
-                dst.y,
-                dst.z,
-                z.arrived_msg()
-            );
-            let _ = g.notify(z.arrived_msg());
-        }
-        Err(e) => {
-            viper::log!(
-                "safehouses: proximity warp via {} at {} failed: {e:?}",
-                trigger,
-                z.label()
-            );
-        }
-    }
-}
+fn fast_tick(g: &Game, s: &Shared) {
+    let Ok(me) = g.player() else { return };
+    let now = g.now_ms();
 
-fn proximity_tick(g: &Game, s: &Shared) {
-    if !prompts_on(g) {
+    // 1. Interior floor settle guard (prevents falling through slowly streaming floors after warp).
+    let settle_action = {
         let mut st = s.borrow_mut();
-        if st.active_zone.take().is_some() {
+        if let Some(mut p) = st.pending_settle {
+            if now > p.until_ms || p.rescues >= 3 {
+                st.pending_settle = None;
+                None
+            } else if let Ok(cur) = me.position() {
+                if fast_travel::needs_floor_rescue(cur, p.target) {
+                    p.rescues += 1;
+                    st.pending_settle = Some(p);
+                    Some(p.target)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some(target) = settle_action {
+        let _ = me.teleport(target);
+        viper::log!("safehouses: floor settle guard re-snapped player to ({:.2}, {:.2}, {:.2})", target.x, target.y, target.z);
+    }
+
+    // 2. Sprint Indoors upkeep (local player only, conflict-free with Open All Doors).
+    let on_foot = me.vehicle().ok().flatten().is_none();
+    let in_interior = me.interior().ok().flatten().is_some();
+    if on_foot {
+        let mut st = s.borrow_mut();
+        let enabled = st.cfg.sprint_indoors;
+        indoor_sprint::tick(g, &me, in_interior, enabled, &mut st.sprint);
+    }
+
+    // 3. Proximity Lobby <-> Room prompts & interact edge detection.
+    let prox_active = s.borrow().cfg.proximity_warps_active();
+    if !prox_active {
+        let mut st = s.borrow_mut();
+        if st.active_trigger_key.take().is_some() {
             let _ = g.clear_help_text();
         }
         st.interact_was_down = false;
         return;
     }
 
-    let Ok(me) = g.player() else { return };
-    let on_foot = me.vehicle().ok().flatten().is_none();
     let menu_open = s.borrow().menu_open;
     let here = if on_foot && !menu_open { me.position().ok() } else { None };
-    let zone = here.and_then(detect_warp_zone);
+    let trigger = here.and_then(|pos| {
+        let links = custom_lobby_links(g);
+        fast_travel::detect_warp_trigger(pos, &links)
+    });
 
-    let now = g.now_ms();
     let key_e_down = viper::host::focused_window().is_some() && viper::host::async_key_down(b'E' as i32);
     let context_down = controls::pressed(g, controls::CONTEXT) || controls::just_pressed(g, controls::CONTEXT);
     let interact_down = key_e_down || context_down;
 
-    let mut do_warp: Option<(WarpZone, Vec3, &'static str)> = None;
+    let mut do_warp: Option<(WarpTrigger, &'static str)> = None;
     {
         let mut st = s.borrow_mut();
         let in_cooldown = now.saturating_sub(st.last_warp_ms) < WARP_COOLDOWN_MS;
-        let prompt_zone = if in_cooldown { None } else { zone };
-        if prompt_zone != st.active_zone {
-            match prompt_zone {
-                Some(z) => {
-                    let _ = g.help_text_until_cleared(z.prompt());
+        let prompt_trig = if in_cooldown { None } else { trigger.as_ref() };
+        let next_key = prompt_trig.map(|t| t.key.clone());
+        if next_key != st.active_trigger_key {
+            match prompt_trig {
+                Some(t) => {
+                    let _ = g.help_text_until_cleared(&t.prompt);
                 }
                 None => {
                     let _ = g.clear_help_text();
                 }
             }
-            st.active_zone = prompt_zone;
+            st.active_trigger_key = next_key;
         }
-        if let (Some(z), Some(pos)) = (zone, here) {
+        if let Some(t) = trigger {
             if interact_down && !st.interact_was_down && !in_cooldown {
                 st.last_warp_ms = now;
-                st.active_zone = None;
-                let trigger = if key_e_down { "Key::E poll" } else { "INPUT_CONTEXT" };
-                do_warp = Some((z, pos, trigger));
+                st.active_trigger_key = None;
+                let src = if key_e_down { "Key::E poll" } else { "INPUT_CONTEXT" };
+                do_warp = Some((t, src));
             }
         }
         st.interact_was_down = interact_down;
     }
 
-    if let Some((z, pos, trigger)) = do_warp {
-        execute_warp(g, &me, z, pos, trigger);
+    if let Some((t, src)) = do_warp {
+        let _ = warp_player(g, s, t.destination, &t.arrived_msg, src);
     }
 }
 
 // ---- blips and driveway cars -----------------------------------------------------------------------
-
-fn blips_on(g: &Game) -> bool {
-    g.store().get_bool("blips").unwrap_or(true)
-}
 
 fn clear_blips(g: &Game, s: &Shared) {
     for b in s.borrow_mut().blips.drain(..) {
@@ -725,7 +870,7 @@ fn clear_blips(g: &Game, s: &Shared) {
 
 fn refresh_blips(g: &Game, s: &Shared) {
     clear_blips(g, s);
-    if !blips_on(g) {
+    if !s.borrow().cfg.map_blips {
         return;
     }
     for h in houses(g).into_iter().filter(|h| owned(g, &h.id)) {
@@ -753,7 +898,6 @@ fn driveway_tick(g: &Game, s: &Shared) {
         if done || dist > RESPAWN_RADIUS {
             continue;
         }
-        // The car (or any car) already on the spot, or the player sitting in one there: nothing to do.
         let occupied = g
             .nearby_vehicles(RESPAWN_RADIUS + 10.0)
             .map(|vs| vs.iter().any(|v| v.position().is_ok_and(|p| p.distance(d.at) < 4.0)))
@@ -768,7 +912,6 @@ fn driveway_tick(g: &Game, s: &Shared) {
                 viper::log!("safehouses: driveway car back at {}", h.name);
                 s.borrow_mut().visited.push((h.id.clone(), true));
             }
-            // Model still streaming in: try again on the next tick.
             Err(Error::ModelStreaming) => {}
             Err(e) => {
                 viper::log!("safehouses: driveway car for {} not spawned: {e:?}", h.name);
@@ -793,6 +936,10 @@ impl SafeMenu {
         }
         let near = here.and_then(|h| nearest_owned(g, h, SLEEP_NEAR_HOUSE));
         let near_detail = near.as_ref().map_or("not at a claimed house".to_string(), |h| h.name.clone());
+        let links = custom_lobby_links(g);
+        let ctx_warp = fast_travel::resolve_contextual_warp(here, &links);
+        let cfg = self.state.borrow().cfg;
+
         let mut rows = alloc::vec![
             Row::action("Sleep & save")
                 .detail(near_detail.clone())
@@ -804,16 +951,23 @@ impl SafeMenu {
                 .description("Restore full health and top up ammo for all carried weapons"),
             Row::action("Clear Interior NPCs")
                 .description("Remove NPCs inside your current safehouse floor (within 25 m)"),
-            Row::action("Take Elevator to Lobby")
-                .detail("Ch.4 Hotel")
-                .description("Warp down to Ch.4 Hotel Ground Floor Elevator B"),
+            Row::action(ctx_warp.menu_label)
+                .detail(ctx_warp.menu_detail)
+                .description("Instant Lobby <-> Room shortcut (skips elevators & stairs; also bindable in Key Bindings)"),
+            Row::submenu("Hotel & Lobby Fast Travel")
+                .detail(format!("{} pair(s)", 1 + links.len()))
+                .description("Direct jumps between Ch.4 Hotel Lobby & Suite 701 or link a lobby to any safehouse"),
+            Row::toggle("Sprint Indoors", cfg.sprint_indoors)
+                .description("Jog and sprint freely inside safehouses, hotels, and interiors (no forced slow-walk)"),
+            Row::toggle("Hotel Lobby <-> Room Fast Travel", cfg.hotel_fast_travel)
+                .description("Enable instant elevator-skip fast travel between hotel lobbies and upstairs rooms"),
+            Row::toggle("Lobby & Elevator Prompts [E]", cfg.lobby_auto_prompt)
+                .description("Show [E] / D-Pad Right warp prompts at Ch.4 Hotel elevators, Suite 701, and linked lobbies"),
+            Row::toggle("Map blips for claimed houses", cfg.map_blips),
             Row::action("Park this car here").description("Keeps the car you're in on this spot of the nearest claimed house"),
             Row::action("Record the bed here").description("Stand at the bed of a claimed house"),
             Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
-            Row::toggle("Map blips for claimed houses", blips_on(g)),
-            Row::toggle("Hotel elevator & door prompts", prompts_on(g))
-                .description("Show [E] proximity warp prompts at Ch.4 Hotel elevators & Suite 701 door"),
-            Row::action("Log coordinates").description("Writes custom houses, beds and driveways to viper.log to share"),
+            Row::action("Log coordinates").description("Writes custom houses, beds, lobbies and driveways to viper.log"),
         ];
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
@@ -821,15 +975,48 @@ impl SafeMenu {
             rows.push(Row::submenu(h.name.clone()).detail(format!("{tag}{dist}")));
         }
         self.state.borrow_mut().listed = list;
-        Page::new(PAGE_MAIN, "Safehouses", rows)
+        Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
+    }
+
+    fn hotel_travel_page(&self, g: &Game) -> Page {
+        let links = custom_lobby_links(g);
+        let mut rows = alloc::vec![
+            Row::action("Ch.4 Hotel -> Suite 701 (7th Floor)")
+                .detail("Room")
+                .description("Instant elevator-skip straight into Chapter 4 Hotel Suite 701"),
+            Row::action("Ch.4 Hotel -> Ground Floor Lobby")
+                .detail("Lobby")
+                .description("Instant elevator-skip down to Chapter 4 Hotel Lobby (Elevator B)"),
+            Row::action("Link Lobby Entrance Here (Nearest House)")
+                .description("Stand in any motel/apartment lobby within 120 m of a safehouse to pair Lobby <-> Room warps"),
+        ];
+        for link in &links {
+            rows.push(
+                Row::action(format!("{} -> Room", link.building_name))
+                    .detail("Custom")
+                    .description("Instant warp to this safehouse's room"),
+            );
+            rows.push(
+                Row::action(format!("{} -> Lobby", link.building_name))
+                    .detail("Custom")
+                    .description("Instant warp to this safehouse's linked lobby entrance"),
+            );
+        }
+        self.state.borrow_mut().listed_links = links;
+        Page::new(PAGE_HOTEL_TRAVEL, "Hotel & Lobby Fast Travel", rows)
     }
 
     fn house_page(&self, g: &Game, h: &House) -> Page {
         let car = driveway(g, &h.id);
+        let has_lobby = fast_travel::custom_lobby(g, &h.id).is_some();
         let mut rows = alloc::vec![
             Row::toggle("Claimed", owned(g, &h.id)).description("Free: a claimed house gets a blip, sleep & save and a driveway car"),
             Row::action("Go there"),
             Row::action("Set waypoint"),
+            Row::action("Link lobby entrance here")
+                .detail(if has_lobby { "linked" } else { "none" })
+                .description("Pair your current spot as this safehouse's ground-floor lobby for instant Lobby <-> Room warps"),
+            Row::action("Forget the lobby link").detail(if has_lobby { "set" } else { "none" }),
             Row::action("Forget the driveway car").detail(if car.is_some() { "set" } else { "none" }),
             Row::action("Forget the bed").detail(if bed(g, &h.id).is_some() { "set" } else { "none" }),
         ];
@@ -843,11 +1030,7 @@ impl SafeMenu {
     fn wardrobe_page(&self, g: &Game) -> Page {
         let slot_detail = |slot: u8| {
             let n = outfit_slot_items(g, slot).len();
-            if n == 0 {
-                "empty".to_string()
-            } else {
-                format!("{n} items")
-            }
+            if n == 0 { "empty".to_string() } else { format!("{n} items") }
         };
         let rows = alloc::vec![
             Row::submenu("Edit current clothes").description("View worn items, take pieces off, or put everything back"),
@@ -894,7 +1077,7 @@ impl MenuHandler for SafeMenu {
         {
             let mut st = self.state.borrow_mut();
             st.menu_open = true;
-            if st.active_zone.take().is_some() {
+            if st.active_trigger_key.take().is_some() {
                 let _ = g.clear_help_text();
             }
         }
@@ -912,15 +1095,44 @@ impl MenuHandler for SafeMenu {
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
         match event {
-            Event::Toggled { page: PAGE_MAIN, row: ROW_BLIPS, on } => {
-                g.store().set("blips", on)?;
-                refresh_blips(g, &self.state);
+            Event::Toggled { page: PAGE_MAIN, row: ROW_SPRINT_INDOORS, on } => {
+                set_sprint_indoors(g, &self.state, on)?;
+                let _ = g.notify(if on {
+                    "Sprint Indoors: ON"
+                } else {
+                    "Sprint Indoors: OFF"
+                });
+            }
+            Event::Toggled { page: PAGE_MAIN, row: ROW_HOTEL_FT_TOGGLE, on } => {
+                let cfg = {
+                    let mut st = self.state.borrow_mut();
+                    st.cfg.hotel_fast_travel = on;
+                    if !on && st.active_trigger_key.take().is_some() {
+                        let _ = g.clear_help_text();
+                    }
+                    st.cfg
+                };
+                let _ = cfg.save(g);
             }
             Event::Toggled { page: PAGE_MAIN, row: ROW_PROMPTS, on } => {
-                g.store().set("hotel_prompts", on)?;
-                if !on && self.state.borrow_mut().active_zone.take().is_some() {
-                    let _ = g.clear_help_text();
-                }
+                let cfg = {
+                    let mut st = self.state.borrow_mut();
+                    st.cfg.lobby_auto_prompt = on;
+                    if !on && st.active_trigger_key.take().is_some() {
+                        let _ = g.clear_help_text();
+                    }
+                    st.cfg
+                };
+                let _ = cfg.save(g);
+            }
+            Event::Toggled { page: PAGE_MAIN, row: ROW_BLIPS, on } => {
+                let cfg = {
+                    let mut st = self.state.borrow_mut();
+                    st.cfg.map_blips = on;
+                    st.cfg
+                };
+                let _ = cfg.save(g);
+                refresh_blips(g, &self.state);
             }
             Event::Selected { page: PAGE_MAIN, row } => match row {
                 ROW_SLEEP => {
@@ -936,11 +1148,12 @@ impl MenuHandler for SafeMenu {
                 ROW_CLEAR_NPCS => {
                     clear_interior_npcs(g)?;
                 }
-                ROW_ELEVATOR => {
+                ROW_INSTANT_WARP => {
                     menu.close();
-                    g.player()?.teleport(HOTEL_ELEVATOR_B)?;
-                    self.state.borrow_mut().last_warp_ms = g.now_ms();
-                    g.notify("Took elevator to Ch.4 Hotel - Lobby")?;
+                    trigger_contextual_warp(g, &self.state, "menu")?;
+                }
+                ROW_HOTEL_TRAVEL => {
+                    menu.push(self.hotel_travel_page(g));
                 }
                 ROW_PARK => park_here(g)?,
                 ROW_BED => record_bed(g)?,
@@ -962,6 +1175,50 @@ impl MenuHandler for SafeMenu {
                     let h = self.state.borrow().listed.get(r - ROW_HOUSES).cloned();
                     if let Some(h) = h {
                         menu.push(self.house_page(g, &h));
+                    }
+                }
+                _ => {}
+            },
+            Event::Selected { page: PAGE_HOTEL_TRAVEL, row } => match row {
+                HT_CH4_SUITE => {
+                    menu.close();
+                    warp_player(g, &self.state, HOTEL_SUITE_701, "Warped up to Ch.4 Hotel - Suite 701", "menu_hotel_suite")?;
+                }
+                HT_CH4_LOBBY => {
+                    menu.close();
+                    warp_player(g, &self.state, HOTEL_ELEVATOR_B, "Warped down to Ch.4 Hotel - Lobby", "menu_hotel_lobby")?;
+                }
+                HT_LINK_NEAREST => {
+                    link_lobby_for_nearest(g)?;
+                    let p = self.hotel_travel_page(g);
+                    if let Some(page) = menu.page_mut() {
+                        page.set_rows(p.rows);
+                    }
+                }
+                r if r >= HT_CUSTOM_START => {
+                    let offset = r - HT_CUSTOM_START;
+                    let link_idx = offset / 2;
+                    let to_lobby = (offset % 2) == 1;
+                    let maybe = self.state.borrow().listed_links.get(link_idx).cloned();
+                    if let Some(link) = maybe {
+                        menu.close();
+                        if to_lobby {
+                            warp_player(
+                                g,
+                                &self.state,
+                                link.lobby,
+                                &format!("Warped down to {} Lobby", link.building_name),
+                                "menu_custom_lobby",
+                            )?;
+                        } else {
+                            warp_player(
+                                g,
+                                &self.state,
+                                link.room,
+                                &format!("Warped up to {}", link.building_name),
+                                "menu_custom_room",
+                            )?;
+                        }
                     }
                 }
                 _ => {}
@@ -1032,12 +1289,27 @@ impl MenuHandler for SafeMenu {
                 match row {
                     H_GO => {
                         menu.close();
-                        g.player()?.teleport(h.at)?;
-                        self.state.borrow_mut().last_warp_ms = g.now_ms();
+                        warp_player(g, &self.state, h.at, &format!("At {}", h.name), "menu_house_go")?;
                     }
                     H_WAYPOINT => {
                         g.set_waypoint(h.at)?;
                         g.notify(&format!("Waypoint set: {}", h.name))?;
+                    }
+                    H_SET_LOBBY => {
+                        let at = g.player()?.position()?;
+                        fast_travel::set_custom_lobby(g, &h.id, at)?;
+                        g.notify(&format!("Linked lobby entrance for {}", h.name))?;
+                        let p = self.house_page(g, &h);
+                        if let Some(page) = menu.page_mut() {
+                            page.set_rows(p.rows);
+                        }
+                    }
+                    H_CLEAR_LOBBY => {
+                        fast_travel::clear_custom_lobby(g, &h.id);
+                        let p = self.house_page(g, &h);
+                        if let Some(page) = menu.page_mut() {
+                            page.set_rows(p.rows);
+                        }
                     }
                     H_CLEAR_CAR => {
                         g.store().remove(&format!("drive.{}", h.id));
@@ -1054,7 +1326,7 @@ impl MenuHandler for SafeMenu {
                         }
                     }
                     H_REMOVE if h.custom => {
-                        for k in ["house", "owned", "bed", "drive"] {
+                        for k in ["house", "owned", "bed", "drive", "lobby"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
                         refresh_blips(g, &self.state);
@@ -1067,5 +1339,136 @@ impl MenuHandler for SafeMenu {
             _ => {}
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fast_travel::{
+        detect_warp_trigger, needs_floor_rescue, resolve_contextual_warp, LobbyRoomLink,
+        TravelDirection, HOTEL_ELEVATOR_A, HOTEL_ELEVATOR_B, HOTEL_HALLWAY_DOOR, HOTEL_SUITE_701,
+    };
+    use indoor_sprint::{
+        clear_motion_cap_bits, clear_sprint_cache_bits, effective_sprint_mask,
+        MOTION_LOCO_CAP_MASK, SPRINT_RESTRICT_MASK_BASE,
+    };
+
+    #[test]
+    fn config_defaults_and_proximity_gating() {
+        let mut cfg = Config::default();
+        assert!(cfg.sprint_indoors);
+        assert!(cfg.hotel_fast_travel);
+        assert!(cfg.lobby_auto_prompt);
+        assert!(cfg.map_blips);
+        assert!(cfg.floor_settle_guard);
+        assert!(cfg.proximity_warps_active());
+
+        cfg.lobby_auto_prompt = false;
+        assert!(!cfg.proximity_warps_active());
+
+        cfg.lobby_auto_prompt = true;
+        cfg.hotel_fast_travel = false;
+        assert!(!cfg.proximity_warps_active());
+    }
+
+    #[test]
+    fn bool_arg_parser_accepts_standard_tokens() {
+        assert_eq!(config::parse_bool_arg("on"), Some(true));
+        assert_eq!(config::parse_bool_arg("TRUE"), Some(true));
+        assert_eq!(config::parse_bool_arg("1"), Some(true));
+        assert_eq!(config::parse_bool_arg("off"), Some(false));
+        assert_eq!(config::parse_bool_arg("False"), Some(false));
+        assert_eq!(config::parse_bool_arg("0"), Some(false));
+        assert_eq!(config::parse_bool_arg("maybe"), None);
+    }
+
+    #[test]
+    fn ch4_hotel_proximity_and_contextual_lobby_room_warps() {
+        // Standing at Lobby Elevator A -> triggers warp to Suite 701.
+        let trig_a = detect_warp_trigger(HOTEL_ELEVATOR_A, &[]).expect("elevator A trigger");
+        assert_eq!(trig_a.destination, HOTEL_SUITE_701);
+
+        // Standing at 7th floor hallway door -> enters Suite 701.
+        let trig_hall = detect_warp_trigger(HOTEL_HALLWAY_DOOR, &[]).expect("hallway trigger");
+        assert_eq!(trig_hall.destination, HOTEL_SUITE_701);
+
+        // Standing at Suite 701 exit -> warps down to Lobby Elevator B.
+        let trig_exit = detect_warp_trigger(HOTEL_SUITE_701, &[]).expect("suite exit trigger");
+        assert_eq!(trig_exit.destination, HOTEL_ELEVATOR_B);
+
+        // Anywhere across the hotel lobby (15 m away from elevators, same ground elevation) -> LobbyToRoom.
+        let lobby_mid = Vec3::new(1965.0, 1595.0, 4.6);
+        let cw_lobby = resolve_contextual_warp(Some(lobby_mid), &[]);
+        assert_eq!(cw_lobby.direction, TravelDirection::LobbyToRoom);
+        assert_eq!(cw_lobby.destination, HOTEL_SUITE_701);
+
+        // Anywhere inside Suite 701 (10 m away from exit door, 7th floor elevation) -> RoomToLobby.
+        let suite_bed = Vec3::new(2009.0, 1592.0, 25.8);
+        let cw_suite = resolve_contextual_warp(Some(suite_bed), &[]);
+        assert_eq!(cw_suite.direction, TravelDirection::RoomToLobby);
+        assert_eq!(cw_suite.destination, HOTEL_ELEVATOR_B);
+
+        // Far across Leonida -> defaults to Ch.4 Suite 701.
+        let far = Vec3::new(-2351.0, -5522.0, 8.4);
+        let cw_far = resolve_contextual_warp(Some(far), &[]);
+        assert_eq!(cw_far.direction, TravelDirection::DefaultToSuite);
+        assert_eq!(cw_far.destination, HOTEL_SUITE_701);
+    }
+
+    #[test]
+    fn custom_lobby_room_links_match_both_directions() {
+        let links = alloc::vec![LobbyRoomLink {
+            house_id: String::from("sunlite"),
+            building_name: String::from("Sunlite Motel"),
+            lobby: Vec3::new(1910.0, 410.0, 3.0),
+            room: Vec3::new(1914.7, 415.5, 11.5),
+        }];
+
+        // At custom lobby -> trigger & contextual warp point to upstairs room.
+        let t_up = detect_warp_trigger(Vec3::new(1911.0, 410.5, 3.0), &links).expect("custom lobby trigger");
+        assert_eq!(t_up.destination, links[0].room);
+        let cw_up = resolve_contextual_warp(Some(Vec3::new(1902.0, 405.0, 3.2)), &links);
+        assert_eq!(cw_up.direction, TravelDirection::LobbyToRoom);
+        assert_eq!(cw_up.destination, links[0].room);
+
+        // At custom upstairs room -> trigger & contextual warp point down to lobby.
+        let t_dn = detect_warp_trigger(Vec3::new(1915.0, 415.0, 11.5), &links).expect("custom room trigger");
+        assert_eq!(t_dn.destination, links[0].lobby);
+        let cw_dn = resolve_contextual_warp(Some(Vec3::new(1920.0, 418.0, 11.7)), &links);
+        assert_eq!(cw_dn.direction, TravelDirection::RoomToLobby);
+        assert_eq!(cw_dn.destination, links[0].lobby);
+    }
+
+    #[test]
+    fn floor_settle_guard_detects_vertical_drop_only() {
+        let target = HOTEL_SUITE_701;
+        assert!(!needs_floor_rescue(Vec3::new(target.x + 1.0, target.y, target.z - 0.5), target));
+        assert!(needs_floor_rescue(Vec3::new(target.x + 0.5, target.y, target.z - 3.0), target));
+        assert!(!needs_floor_rescue(Vec3::new(target.x + 20.0, target.y, target.z - 5.0), target));
+    }
+
+    #[test]
+    fn indoor_sprint_masks_clear_only_locomotion_bits() {
+        // Uninitialized engine global (all-ones) falls back safely to verified baseline mask.
+        let mask = effective_sprint_mask([u32::MAX, u32::MAX, u32::MAX]);
+        assert_eq!(mask, SPRINT_RESTRICT_MASK_BASE);
+
+        // Preserves unrelated weapon restriction bits in w0/w1/w2 while stripping sprint bits.
+        let weapon_bits = [0x08C0_0000, 0x0800_8000, 0x0000_0200];
+        let combined = [
+            weapon_bits[0] | SPRINT_RESTRICT_MASK_BASE[0],
+            weapon_bits[1] | SPRINT_RESTRICT_MASK_BASE[1],
+            weapon_bits[2] | SPRINT_RESTRICT_MASK_BASE[2],
+        ];
+        let (cleared, changed) = clear_sprint_cache_bits(combined, mask);
+        assert!(changed);
+        assert_eq!(cleared, weapon_bits);
+
+        // Motion cap clearing preserves outdoor bits (e.g., bit 21 = 0x0020_0000).
+        let outdoor_flag = 0x0020_0000;
+        let (next_mot, mot_changed) = clear_motion_cap_bits(outdoor_flag | MOTION_LOCO_CAP_MASK);
+        assert!(mot_changed);
+        assert_eq!(next_mot, outdoor_flag);
     }
 }

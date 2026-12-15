@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.3.0
+
+- **New: Sprint Indoors** (ON by default) — jog and sprint freely inside safehouses, hotels, apartments, and interiors without being forced into a slow walk. Coexists cleanly with other indoor mods and reverts cleanly on toggle/unload.
+- **New: Instant Hotel Lobby <-> Room Elevator-Skip Fast Travel** — contextual one-click warp between hotel/apartment lobbies and upstairs rooms (Ch.4 Hotel Lobby <-> Suite 701 built-in, plus linkable lobby entrances on any safehouse), a dedicated **Hotel & Lobby Fast Travel** submenu, interior floor settle guard, optional rebindable hotkeys (`hotel_lobby_room_warp`, `toggle_sprint_indoors`), and `safe_warp` / `safe_sprint` console commands.
+- **New: VIper Launcher Settings UI** (`viper_safehouses.ui.html`) — toggle Sprint Indoors, Hotel Lobby <-> Room Fast Travel, Lobby & Elevator Auto-Prompts, Map Blips, and Interior Floor Settle Guard directly from the launcher (backwards-compatible with all existing v0.2.x claimed houses, outfits, beds, and driveway cars).
+
 ## v0.2.7
 
 - **Fixed: double presses in mod menus.** With several mods installed, one tap of an arrow key,

@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Safehouses — Settings</title>
+<style>
+  :root {
+    --bg: transparent;
+    --surface: rgba(255, 255, 255, 0.04);
+    --surface-hover: rgba(255, 255, 255, 0.07);
+    --border: rgba(255, 255, 255, 0.10);
+    --text: #eef1f7;
+    --muted: #9aa3b2;
+    --accent: #ff5ca8;
+    --ok: #3ddc97;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    padding: 14px 16px 18px;
+    max-width: 680px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .hdr {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .hdr h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+  }
+  .hdr .sub {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .row + .row {
+    padding-top: 12px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .label {
+    font-weight: 500;
+    color: var(--text);
+  }
+  .desc {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .toggle {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    flex: 0 0 auto;
+  }
+  .toggle input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+  }
+  .slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    cursor: pointer;
+    transition: background 0.16s ease, border-color 0.16s ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #ffffff;
+    transition: transform 0.16s ease;
+  }
+  .toggle input:checked + .slider {
+    background: var(--accent);
+    border-color: var(--accent);
+  }
+  .toggle input:checked + .slider::before {
+    transform: translateX(18px);
+  }
+  .tip {
+    color: var(--muted);
+    font-size: 12px;
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px dashed rgba(255, 255, 255, 0.10);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    line-height: 1.5;
+  }
+  .tip strong { color: var(--text); font-weight: 600; }
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .status { min-height: 18px; }
+  .status.ok { color: var(--ok); }
+  .btn-reset {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text);
+    font: inherit;
+    font-size: 12px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .btn-reset:hover { background: var(--surface-hover); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <h1>Safehouses</h1>
+    <span class="sub">mods/viper-safehouses/settings.toml</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="meta">
+        <span class="label">Sprint Indoors</span>
+        <span class="desc">Jog and sprint freely inside safehouses, hotels, apartments, and interiors without forced slow-walk.</span>
+      </div>
+      <label class="toggle">
+        <input id="sprintIndoors" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="meta">
+        <span class="label">Hotel Lobby &lt;-&gt; Room Fast Travel</span>
+        <span class="desc">Instant elevator-skip travel between hotel/apartment lobbies and upstairs rooms (Ch.4 Hotel Suite 701 + linked safehouses).</span>
+      </div>
+      <label class="toggle">
+        <input id="hotelFastTravel" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="meta">
+        <span class="label">Lobby &amp; Elevator Auto-Prompts</span>
+        <span class="desc">Show on-screen [E] / D-Pad Right warp prompts when standing at hotel elevators, Suite 701, or custom linked lobbies.</span>
+      </div>
+      <label class="toggle">
+        <input id="lobbyAutoPrompt" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="meta">
+        <span class="label">Map Blips for Claimed Houses</span>
+        <span class="desc">Display map markers for every safehouse you have claimed.</span>
+      </div>
+      <label class="toggle">
+        <input id="mapBlips" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+
+    <div class="row">
+      <div class="meta">
+        <span class="label">Interior Floor Settle Guard</span>
+        <span class="desc">Briefly guards your elevation right after a Lobby &lt;-&gt; Room warp while interior geometry streams in.</span>
+      </div>
+      <label class="toggle">
+        <input id="floorSettleGuard" type="checkbox" checked />
+        <span class="slider"></span>
+      </label>
+    </div>
+  </div>
+
+  <div class="tip">
+    <strong>Tips:</strong> Open the <strong>Safehouses</strong> menu in-game (default <strong>F9</strong> or controller chord) for Sleep &amp; Save, Wardrobe, Heal &amp; Refill,
+    <strong>Instant Lobby &lt;-&gt; Room Warp</strong>, and <strong>Hotel &amp; Lobby Fast Travel</strong>. You can also bind <em>hotel_lobby_room_warp</em> or
+    <em>toggle_sprint_indoors</em> in VIper's <strong>Key Bindings</strong>.
+  </div>
+
+  <div class="footer">
+    <span class="status" id="status">Ready</span>
+    <button type="button" class="btn-reset" id="resetBtn">Reset Defaults</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  const DEFAULTS = {
+    sprint_indoors: true,
+    hotel_fast_travel: true,
+    lobby_auto_prompt: true,
+    map_blips: true,
+    floor_settle_guard: true,
+  };
+
+  let state = { ...DEFAULTS };
+  let baseParsed = {};
+
+  const els = {
+    sprint_indoors: document.getElementById("sprintIndoors"),
+    hotel_fast_travel: document.getElementById("hotelFastTravel"),
+    lobby_auto_prompt: document.getElementById("lobbyAutoPrompt"),
+    map_blips: document.getElementById("mapBlips"),
+    floor_settle_guard: document.getElementById("floorSettleGuard"),
+  };
+  const elStatus = document.getElementById("status");
+  const elReset = document.getElementById("resetBtn");
+
+  function setStatus(msg, ok) {
+    elStatus.textContent = msg;
+    elStatus.className = ok ? "status ok" : "status";
+  }
+
+  function render() {
+    for (const k of Object.keys(els)) {
+      els[k].checked = Boolean(state[k]);
+    }
+  }
+
+  function loadFromParsed(parsed) {
+    baseParsed = parsed && typeof parsed === "object" ? JSON.parse(JSON.stringify(parsed)) : {};
+    const m = baseParsed.mod && typeof baseParsed.mod === "object" ? baseParsed.mod : {};
+    for (const k of Object.keys(DEFAULTS)) {
+      state[k] = typeof m[k] === "boolean" ? m[k] : DEFAULTS[k];
+    }
+    render();
+  }
+
+  async function save() {
+    if (!window.viperMod || typeof window.viperMod.saveParsed !== "function") {
+      setStatus("Saved locally (preview mode)", true);
+      return;
+    }
+    const next = JSON.parse(JSON.stringify(baseParsed || {}));
+    if (!next.mod || typeof next.mod !== "object") next.mod = {};
+    for (const k of Object.keys(DEFAULTS)) {
+      next.mod[k] = Boolean(state[k]);
+    }
+    try {
+      await window.viperMod.saveParsed(next);
+      baseParsed = next;
+      setStatus("Saved to settings.toml", true);
+    } catch (err) {
+      setStatus("Save failed: " + (err && err.message ? err.message : String(err)), false);
+    }
+  }
+
+  for (const k of Object.keys(els)) {
+    els[k].addEventListener("change", () => {
+      state[k] = els[k].checked;
+      save();
+    });
+  }
+  elReset.addEventListener("click", () => {
+    state = { ...DEFAULTS };
+    render();
+    save();
+  });
+
+  render();
+  if (window.viperMod && typeof window.viperMod.onConfig === "function") {
+    window.viperMod.onConfig((cfg) => {
+      loadFromParsed(cfg && cfg.parsed ? cfg.parsed : {});
+      setStatus("Loaded", false);
+    });
+  }
+})();
+</script>
+</body>
+</html>

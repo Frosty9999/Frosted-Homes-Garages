@@ -1,14 +1,23 @@
 # Safehouses
 
-Use any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: sleep & save, wardrobe, heal/refill, NPC clearing, elevator/door warps, and driveway cars.
+Use any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: **Sprint Indoors**, **Instant Hotel Lobby <-> Room Elevator-Skip Fast Travel**, Sleep & Save, Wardrobe, Heal & Refill, NPC clearing, map blips, and driveway cars.
 
-A [VIper](https://github.com/viper-community/viper) mod for GTA VI. Install it from the mod store
-in the VIper launcher.
+A [VIper](https://github.com/viper-community/viper) mod for GTA VI. Install it from the mod store in the VIper launcher.
+
+## Features
+
+- **Sprint Indoors (ON by default):** Bypass GTA VI's forced indoor slow-walk inside safehouses, hotels, apartments, and interiors. Toggle in-game, via `safe_sprint`, via optional Key Binding (`toggle_sprint_indoors`), or in the Launcher Settings UI.
+- **Instant Hotel Lobby <-> Room Fast Travel (ON by default):** Skip elevator waits and stairs between lobbies and upstairs rooms.
+  - Built-in for **Ch.4 Hotel** (Lobby Elevators A/B & Lobby zone `<->` Suite 701 & 7th-Floor Hallway Door).
+  - Pair **any** built-in motel/apartment or custom safehouse with a ground-floor lobby entrance (*Hotel & Lobby Fast Travel* submenu or *Link lobby entrance here* on any house).
+  - Contextual one-click menu action, proximity `[E]` / D-Pad Right prompts, optional Key Binding (`hotel_lobby_room_warp`), and console command (`safe_warp`), protected by an interior floor settle guard.
+- **Safehouse Amenities:** Claim any house for map blips, Sleep & Autosave (+8 hours + heal), Wardrobe (3 persistent outfit slots + live clothes editor), Heal & Ammo Refill, Clear Interior NPCs, custom bed positions, and persistent Driveway Cars.
 
 ## Building
 
 ```sh
 rustup target add x86_64-pc-windows-msvc
+cargo test --lib --target aarch64-apple-darwin
 cargo build --release --locked
 ```
 
