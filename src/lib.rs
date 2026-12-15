@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+mod blips;
 mod clothing;
 mod config;
 mod fast_travel;
@@ -159,10 +160,11 @@ struct State {
     open: Option<House>,
     /// The cars listed when the garage page was built.
     listed_cars: Vec<garage::Car>,
-    /// Blips we placed, so they can be removed.
-    blips: Vec<Blip>,
-    /// Cars this mod put back for a house, so they can be taken away again on leaving.
-    spawned_cars: Vec<(String, viper::ScriptHandle)>,
+    /// Blips on the map for the houses, with the area blip of each house's lot.
+    blips: Vec<HouseBlip>,
+    /// Cars this mod put back for a house, so they can be taken away again on leaving, with the
+    /// blip that follows each one.
+    spawned_cars: Vec<(String, viper::ScriptHandle, Option<viper::Blip>)>,
     /// Houses whose cars have already been put back this visit (so they are not respawned).
     visited: Vec<(String, bool)>,
     /// Timestamp (ms) of the last car summoned from a garage.
@@ -1079,38 +1081,115 @@ fn fast_tick(g: &Game, s: &Shared) {
     }
 }
 
-// ---- blips and driveway cars -----------------------------------------------------------------------
+// ---- blips and garage cars -------------------------------------------------------------------------
+
+/// A house on the map: its marker, and the area blip drawn around its lot when it has cars.
+#[derive(Clone, Debug)]
+struct HouseBlip {
+    house: String,
+    marker: Blip,
+    lot: Option<Blip>,
+}
 
 fn clear_blips(g: &Game, s: &Shared) {
-    for b in s.borrow_mut().blips.drain(..) {
-        let _ = g.remove_blip(b);
+    let taken: Vec<HouseBlip> = s.borrow_mut().blips.drain(..).collect();
+    for entry in taken {
+        let _ = g.remove_blip(entry.marker);
+        if let Some(lot) = entry.lot {
+            let _ = g.remove_blip(lot);
+        }
     }
 }
 
+/// Brings the map in line with the houses: adds a blip for a house that has none, drops the blips of
+/// houses that are gone, and re-dresses the ones that are there so a claim or a note shows at once.
+///
+/// Houses keep their blip across this: nothing is cleared and rebuilt, so blips don't flicker and a
+/// house's marker stays the same one the game is holding.
 fn refresh_blips(g: &Game, s: &Shared) {
-    clear_blips(g, s);
+    if !s.borrow().cfg.map_blips {
+        clear_blips(g, s);
+        return;
+    }
+    let list = houses(g);
+    // Drop the blips of houses that no longer exist.
+    {
+        let mut st = s.borrow_mut();
+        let (alive, gone): (Vec<HouseBlip>, Vec<HouseBlip>) =
+            st.blips.drain(..).partition(|b| list.iter().any(|h| h.id == b.house));
+        st.blips = alive;
+        drop(st);
+        for entry in gone {
+            let _ = g.remove_blip(entry.marker);
+            if let Some(lot) = entry.lot {
+                let _ = g.remove_blip(lot);
+            }
+        }
+    }
+    for h in &list {
+        update_blip(g, s, h);
+    }
+}
+
+/// One house's blips: adds the marker if it has none, re-dresses it, and adds or drops the lot's
+/// area blip to match whether the house has cars.
+fn update_blip(g: &Game, s: &Shared, h: &House) {
     if !s.borrow().cfg.map_blips {
         return;
     }
-    for h in houses(g).into_iter().filter(|h| owned(g, &h.id)) {
-        match g.add_blip(BlipType::LOCATION, h.at) {
-            Ok(b) => {
-                let _ = g.set_blip_name(b, &h.name);
-                // The icon the player picked for this house, if any.
-                if let Some(icon) = house_icon(g, &h.id) {
-                    let applied = if icon.layered {
-                        g.set_blip_style(b, icon.kind, true)
-                    } else {
-                        g.set_blip_type(b, icon.kind)
-                    };
-                    if let Err(e) = applied {
-                        viper::log!("safehouses: {} icon {} not applied: {e:?}", h.name, icon.key);
-                    }
-                }
-                s.borrow_mut().blips.push(b);
+    let existing = s
+        .borrow()
+        .blips
+        .iter()
+        .find(|b| b.house == h.id)
+        .cloned();
+    let icon = house_icon(g, &h.id).map(|i| (i.kind, i.layered));
+    let marker = match existing {
+        Some(entry) if g.blip_exists(entry.marker) => entry.marker,
+        // A blip the game dropped (or none yet): make one.
+        _ => match g.add_blip(BlipType::LOCATION, h.at) {
+            Ok(b) => b,
+            Err(e) => {
+                viper::log!("safehouses: no blip for {}: {e:?}", h.name);
+                return;
             }
-            Err(e) => viper::log!("safehouses: no blip for {}: {e:?}", h.name),
+        },
+    };
+    blips::dress(g, h, marker, icon);
+    let lot = match existing.as_ref().and_then(|b| b.lot) {
+        Some(lot) if g.blip_exists(lot) => Some(lot),
+        _ => None,
+    };
+    let lot = if blips::wants_lot_blip(g, h) {
+        match lot {
+            Some(lot) => {
+                let _ = g.set_blip_name(lot, &format!("{} garage", h.name));
+                Some(lot)
+            }
+            None => match g.add_radius_blip(BlipType::RADIUS, h.at, blips::lot_radius()) {
+                Ok(b) => {
+                    let _ = g.set_blip_name(b, &format!("{} garage", h.name));
+                    Some(b)
+                }
+                Err(e) => {
+                    viper::log!("safehouses: no garage blip for {}: {e:?}", h.name);
+                    None
+                }
+            },
         }
+    } else {
+        if let Some(lot) = lot {
+            let _ = g.remove_blip(lot);
+        }
+        None
+    };
+    let mut st = s.borrow_mut();
+    match st.blips.iter_mut().find(|b| b.house == h.id) {
+        Some(entry) => {
+            entry.marker = marker;
+            entry.lot = lot;
+        }
+        None => st.blips.push(HouseBlip { house: h.id.clone(), marker, lot }),
     }
 }
 
@@ -1158,7 +1237,13 @@ fn garage_tick(g: &Game, s: &Shared) {
                     viper::log!("safehouses: {} back at {} in space {}", car.name, h.name, car.space + 1);
                     if let Ok(handle) = vehicle.entity().handle() {
                         garage::reapply_look(g, handle, car.clone());
-                        s.borrow_mut().spawned_cars.push((h.id.clone(), handle));
+                        // A blip that follows the car, so it can be found on the map.
+                        let blip = if s.borrow().cfg.map_blips {
+                            blips::blip_for_car(g, &h, car, &vehicle)
+                        } else {
+                            None
+                        };
+                        s.borrow_mut().spawned_cars.push((h.id.clone(), handle, blip));
                     }
                 }
                 Err(Error::ModelStreaming) => all_back = false,
@@ -1173,16 +1258,19 @@ fn garage_tick(g: &Game, s: &Shared) {
     }
 }
 
-/// Takes away the cars this mod put back for `house_id`.
+/// Takes away the cars this mod put back for `house_id`, and the blips that followed them.
 fn remove_spawned(g: &Game, s: &Shared, house_id: &str) {
-    let (mine, keep): (Vec<(String, viper::ScriptHandle)>, Vec<(String, viper::ScriptHandle)>) = s
+    let (mine, keep): (Vec<(String, viper::ScriptHandle, Option<Blip>)>, Vec<(String, viper::ScriptHandle, Option<Blip>)>) = s
         .borrow_mut()
         .spawned_cars
         .drain(..)
-        .partition(|(id, _)| id == house_id);
-    for (_, handle) in mine {
+        .partition(|(id, _, _)| id == house_id);
+    for (_, handle, blip) in mine {
         if let Some(vehicle) = g.vehicle_from_handle(handle) {
             let _ = vehicle.delete();
+        }
+        if let Some(blip) = blip {
+            let _ = g.remove_blip(blip);
         }
     }
     s.borrow_mut().spawned_cars = keep;
@@ -1252,7 +1340,13 @@ impl SafeMenu {
                 (true, Some(text)) => format!("{tag}{text} · {dist}"),
                 _ => format!("{tag}{dist}"),
             };
-            rows.push(Row::submenu(h.name.clone()).detail(detail));
+            // What kind of place it is, and whether it is the player's, as the map shows it.
+            let kind = blips::kind(h);
+            rows.push(
+                Row::submenu(h.name.clone())
+                    .detail(detail)
+                    .description(blips::menu_detail(kind, owned(g, &h.id))),
+            );
         }
         self.state.borrow_mut().listed = list;
         Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
@@ -1289,8 +1383,11 @@ impl SafeMenu {
     fn house_page(&self, g: &Game, h: &House) -> Page {
         let has_lobby = fast_travel::custom_lobby(g, &h.id).is_some();
         let kept = garage::cars(g, &h.id);
+        let kind = blips::kind(h);
         let mut rows = alloc::vec![
-            Row::toggle("Claimed", owned(g, &h.id)).description("Free: a claimed house gets a blip, sleep & save and a garage"),
+            Row::toggle("Claimed", owned(g, &h.id))
+                .detail(kind.label())
+                .description("Free: a claimed house gets a blip, sleep & save and a garage"),
             Row::action("Go there"),
             Row::action("Set waypoint"),
             Row::action("Note").detail(note_detail(g, &h.id)).description("Your own reminder for this house, shown here and in the house list"),
@@ -1629,7 +1726,8 @@ impl MenuHandler for SafeMenu {
             Event::Toggled { page: PAGE_HOUSE, row: H_CLAIM, on } => {
                 let Some(h) = self.state.borrow().open.clone() else { return Ok(()) };
                 g.store().set(&format!("owned.{}", h.id), on)?;
-                refresh_blips(g, &self.state);
+                // Claiming re-dresses this house's blip in place rather than rebuilding the map.
+                update_blip(g, &self.state, &h);
                 g.notify(&if on { format!("{} is yours", h.name) } else { format!("{} released", h.name) })?;
             }
             Event::Selected { page: PAGE_HOUSE, row } => {
@@ -1658,7 +1756,7 @@ impl MenuHandler for SafeMenu {
                     }
                     H_ICON => {
                         cycle_icon(g, &h.id)?;
-                        refresh_blips(g, &self.state);
+                        update_blip(g, &self.state, &h);
                         let p = self.house_page(g, &h);
                         if let Some(page) = menu.page_mut() {
                             page.set_rows(p.rows);
@@ -1755,6 +1853,44 @@ mod tests {
         clear_motion_cap_bits, clear_sprint_cache_bits, effective_sprint_mask,
         MOTION_LOCO_CAP_MASK, SPRINT_RESTRICT_MASK_BASE,
     };
+
+    fn house(id: &str, name: &str, custom: bool) -> House {
+        House { id: id.to_string(), name: name.to_string(), at: Vec3::new(0.0, 0.0, 0.0), custom }
+    }
+
+    #[test]
+    fn the_map_knows_what_each_place_is() {
+        assert_eq!(blips::kind(&house("ch4_hotel_suite_701", "Ch.4 Hotel - Suite 701", false)), blips::Kind::Hotel);
+        assert_eq!(blips::kind(&house("ch4_hotel_lobby", "Ch.4 Hotel - Lobby", false)), blips::Kind::Hotel);
+        assert_eq!(blips::kind(&house("big_day", "Big Day Motel", false)), blips::Kind::Motel);
+        assert_eq!(blips::kind(&house("manatee", "Manatee Motel", false)), blips::Kind::Motel);
+        assert_eq!(blips::kind(&house("private_res", "Private Residence", false)), blips::Kind::Apartment);
+        assert_eq!(blips::kind(&house("house_ky34", "Residential House (Key Lento)", false)), blips::Kind::Apartment);
+        assert_eq!(blips::kind(&house("jason_house", "Jason's House", false)), blips::Kind::Story);
+        assert_eq!(blips::kind(&house("watson_bay_1", "Watson Bay Safehouse", false)), blips::Kind::Story);
+        // A spot the player added is its own kind, whatever they called it.
+        assert_eq!(blips::kind(&house("custom_motel", "My Motel", true)), blips::Kind::Custom);
+    }
+
+    #[test]
+    fn every_kind_reads_differently_on_the_map() {
+        let kinds = [blips::Kind::Story, blips::Kind::Hotel, blips::Kind::Motel, blips::Kind::Apartment, blips::Kind::Custom];
+        let mut seen: Vec<BlipType> = Vec::new();
+        for kind in kinds {
+            let style = kind.style().expect("every kind has a colour");
+            assert!(!seen.contains(&style), "{:?} reuses another kind's colour", kind);
+            seen.push(style);
+            assert!(!kind.label().is_empty());
+        }
+        assert_eq!(seen.len(), kinds.len());
+        assert_ne!(blips::menu_detail(blips::Kind::Motel, true), blips::menu_detail(blips::Kind::Motel, false));
+    }
+
+    #[test]
+    fn the_lot_blip_is_wider_than_the_lot() {
+        // The area drawn around a house has to cover its ring of spaces and a car standing in one.
+        assert!(blips::lot_radius() > 15.0 + 2.0);
+    }
 
     #[test]
     fn config_defaults_and_proximity_gating() {
