@@ -20,6 +20,7 @@
 
 extern crate alloc;
 
+mod clothing;
 mod config;
 mod fast_travel;
 mod indoor_sprint;
@@ -174,8 +175,8 @@ struct State {
     pending_settle: Option<PendingSettle>,
     /// Snapshot of what the player wore when opening the Clothes subpage.
     wardrobe_before: Option<Outfit>,
-    /// Items currently listed on the Clothes subpage.
-    wardrobe_items: Vec<Item>,
+    /// The Clothes page's rows: `None` for a slot heading or the restore row, the piece otherwise.
+    wardrobe_rows: Vec<Option<clothing::Piece>>,
 }
 
 impl Default for State {
@@ -194,7 +195,7 @@ impl Default for State {
             last_warp_ms: 0,
             pending_settle: None,
             wardrobe_before: None,
-            wardrobe_items: Vec::new(),
+            wardrobe_rows: Vec::new(),
         }
     }
 }
@@ -260,7 +261,7 @@ fn register(m: &mut Mod) {
         if let Some(o) = st.wardrobe_before.take() {
             o.release(g);
         }
-        st.wardrobe_items.clear();
+        st.wardrobe_rows.clear();
         Ok(())
     });
 
@@ -1118,22 +1119,51 @@ impl SafeMenu {
         }
         let now = Outfit::of(g, &me)?;
         let items = now.items(g);
+        // The game's own name for each piece and the body slot it sits on, grouped by slot.
+        let pieces = clothing::describe(g, &me, &items);
         {
             let mut st = self.state.borrow_mut();
-            st.wardrobe_items = items.clone();
+            st.wardrobe_rows = clothes_rows(&pieces);
             st.wardrobe_before = Some(now);
         }
-        let mut rows: Vec<Row> = items
-            .iter()
-            .map(|i| {
-                Row::action(format!("Item {:08X}", i.hash))
-                    .detail(format!("style {:08X}", i.variant))
-                    .description("Select to take this piece off")
-            })
-            .collect();
+        let mut rows = Vec::new();
+        let mut current = None;
+        for p in &pieces {
+            if current != Some(p.slot) {
+                let count = pieces.iter().filter(|o| o.slot == p.slot).count();
+                rows.push(Row::action(clothing::group_label(p.slot, count)));
+                current = Some(p.slot);
+            }
+            rows.push(
+                Row::action(p.label())
+                    .detail(p.detail())
+                    .description("Select to take this piece off"),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(Row::action("Nothing worn").description("This character has no clothing items to edit"));
+        }
         rows.push(Row::action("Put everything back").description("Restore what you wore when this page opened"));
         Ok(Page::new(PAGE_CLOTHES, "Current Clothes", rows))
     }
+}
+
+/// The rows of the Clothes page that stand for a piece, so a selected row knows what it is.
+fn clothes_rows(pieces: &[clothing::Piece]) -> Vec<Option<clothing::Piece>> {
+    let mut out = Vec::new();
+    let mut current = None;
+    for p in pieces {
+        if current != Some(p.slot) {
+            out.push(None); // the slot heading
+            current = Some(p.slot);
+        }
+        out.push(Some(p.clone()));
+    }
+    if out.is_empty() {
+        out.push(None);
+    }
+    out.push(None); // "Put everything back"
+    out
 }
 
 impl MenuHandler for SafeMenu {
@@ -1149,7 +1179,7 @@ impl MenuHandler for SafeMenu {
         if let Some(o) = st.wardrobe_before.take() {
             o.release(g);
         }
-        st.wardrobe_items.clear();
+        st.wardrobe_rows.clear();
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
@@ -1314,32 +1344,39 @@ impl MenuHandler for SafeMenu {
                 _ => {}
             },
             Event::Selected { page: PAGE_CLOTHES, row } => {
-                let item = self.state.borrow().wardrobe_items.get(row).copied();
-                if let Some(item) = item {
-                    let me = g.player()?;
-                    let edited = Outfit::of(g, &me)?;
-                    if let Err(e) = edited.remove(g, item.hash) {
-                        edited.release(g);
-                        return Err(e);
-                    }
-                    let msg = format!("Took off item {:08X}", item.hash);
-                    let res = edited.apply(g, &me, move |g, r| {
-                        edited.release(g);
-                        match r {
-                            Ok(()) => g.notify(&msg),
-                            Err(e) => g.notify(&format!("Couldn't update clothes: {e}")),
+                let chosen = self.state.borrow().wardrobe_rows.get(row).cloned().flatten();
+                match chosen {
+                    Some(piece) => {
+                        let me = g.player()?;
+                        let edited = Outfit::of(g, &me)?;
+                        if let Err(e) = edited.remove(g, piece.item.hash) {
+                            edited.release(g);
+                            return Err(e);
                         }
-                    });
-                    if res.is_err() {
-                        edited.release(g);
+                        let msg = format!("Took off {}", piece.label());
+                        let res = edited.apply(g, &me, move |g, r| {
+                            edited.release(g);
+                            match r {
+                                Ok(()) => g.notify(&msg),
+                                Err(e) => g.notify(&format!("Couldn't update clothes: {e}")),
+                            }
+                        });
+                        if res.is_err() {
+                            edited.release(g);
+                        }
+                        res?;
                     }
-                    res?;
-                } else if let Some(before) = self.state.borrow().wardrobe_before {
-                    let me = g.player()?;
-                    before.apply(g, &me, move |g, r| match r {
-                        Ok(()) => g.notify("Put everything back"),
-                        Err(e) => g.notify(&format!("Couldn't restore clothes: {e}")),
-                    })?;
+                    // A slot heading does nothing; the last row restores what was worn.
+                    None if row + 1 == self.state.borrow().wardrobe_rows.len() => {
+                        if let Some(before) = self.state.borrow().wardrobe_before {
+                            let me = g.player()?;
+                            before.apply(g, &me, move |g, r| match r {
+                                Ok(()) => g.notify("Put everything back"),
+                                Err(e) => g.notify(&format!("Couldn't restore clothes: {e}")),
+                            })?;
+                        }
+                    }
+                    None => {}
                 }
             }
             Event::Toggled { page: PAGE_HOUSE, row: H_CLAIM, on } => {
