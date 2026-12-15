@@ -113,11 +113,13 @@ const ROW_HOUSES: usize = 15;
 const H_CLAIM: usize = 0;
 const H_GO: usize = 1;
 const H_WAYPOINT: usize = 2;
-const H_SET_LOBBY: usize = 3;
-const H_CLEAR_LOBBY: usize = 4;
-const H_CLEAR_CAR: usize = 5;
-const H_CLEAR_BED: usize = 6;
-const H_REMOVE: usize = 7;
+const H_NOTE: usize = 3;
+const H_ICON: usize = 4;
+const H_SET_LOBBY: usize = 5;
+const H_CLEAR_LOBBY: usize = 6;
+const H_CLEAR_CAR: usize = 7;
+const H_CLEAR_BED: usize = 8;
+const H_REMOVE: usize = 9;
 
 // Hotel & Lobby Fast Travel subpage rows.
 const HT_CH4_SUITE: usize = 0;
@@ -442,12 +444,119 @@ fn links_changed(s: &Shared) {
     s.borrow_mut().links_dirty = true;
 }
 
+/// The house page's note row's right-hand side: the note itself, or a hint when there is none.
+fn note_detail(g: &Game, id: &str) -> String {
+    note(g, id).unwrap_or_else(|| String::from("none"))
+}
+
+/// Moves a house to the next map icon in the list: the plain marker first, then each icon the game
+/// defines, and round again. Returns the key it settled on (`None` for the plain marker).
+fn cycle_icon(g: &Game, id: &str) -> Result<Option<String>> {
+    let icons = house_icons(g);
+    let current = blip_name(g, id);
+    let position = current
+        .as_deref()
+        .and_then(|key| icons.iter().position(|i| i.key == key));
+    let next = match position {
+        // A chosen icon that the game (or a later build) no longer has starts the cycle over.
+        Some(index) if index + 1 < icons.len() => Some(index + 1),
+        Some(_) => None,
+        None if icons.is_empty() => None,
+        None => Some(0),
+    };
+    match next {
+        Some(index) => {
+            let key = icons[index].key;
+            g.store().set(&format!("blip.{id}"), key)?;
+            Ok(Some(key.to_string()))
+        }
+        None => {
+            g.store().remove(&format!("blip.{id}"));
+            Ok(None)
+        }
+    }
+}
+
 fn owned(g: &Game, id: &str) -> bool {
     g.store().get_bool(&format!("owned.{id}")).unwrap_or(id == HOTEL_SUITE_ID)
 }
 
 fn bed(g: &Game, id: &str) -> Option<Vec3> {
     g.store().get_vec3(&format!("bed.{id}"))
+}
+
+/// The player's own note for a house ("north safehouse, has garage").
+fn note(g: &Game, id: &str) -> Option<String> {
+    g.store()
+        .get(&format!("note.{id}"))
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+}
+
+fn set_note(g: &Game, id: &str, text: &str) -> Result<()> {
+    let text = text.trim();
+    if text.is_empty() {
+        g.store().remove(&format!("note.{id}"));
+        Ok(())
+    } else {
+        g.store().set(&format!("note.{id}"), text)
+    }
+}
+
+/// The map blip type chosen for a house, as the key it was picked by.
+fn blip_name(g: &Game, id: &str) -> Option<String> {
+    g.store().get(&format!("blip.{id}")).filter(|n| !n.is_empty())
+}
+
+/// A map icon a house can be given: an entry of the game's blip table, used either as the blip's
+/// own type (its icon) or as a style layered over the plain marker (its colour or flashing).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HouseIcon {
+    /// The key stored with the house (`"CAR"`, `"RED"`, ...).
+    key: &'static str,
+    /// What the player sees in the menu.
+    label: &'static str,
+    kind: BlipType,
+    /// `true` for a style layered over the marker, `false` for a blip type of its own.
+    layered: bool,
+}
+
+/// The icons offered for a house: the entries of the game's blip table whose names this mod knows.
+///
+/// A blip table entry is the hash of its `BLIP_STYLE_...` name, and the framework exposes the
+/// hashes without those names, so the menu offers the entries the crate itself names, and only
+/// those the game actually defines.
+const HOUSE_ICONS: &[HouseIcon] = &[
+    HouseIcon { key: "LOCATION", label: "Location", kind: BlipType::LOCATION, layered: false },
+    HouseIcon { key: "WAYPOINT", label: "Waypoint", kind: BlipType::WAYPOINT, layered: false },
+    HouseIcon { key: "OBJECTIVE", label: "Objective", kind: BlipType::OBJECTIVE, layered: false },
+    HouseIcon { key: "CAR", label: "Car", kind: BlipType::CAR, layered: false },
+    HouseIcon { key: "FRIENDLY", label: "Friendly (green)", kind: BlipType::FRIENDLY, layered: true },
+    HouseIcon { key: "ENEMY", label: "Enemy (red)", kind: BlipType::ENEMY, layered: true },
+    HouseIcon { key: "NEUTRAL", label: "Neutral", kind: BlipType::NEUTRAL, layered: true },
+    HouseIcon { key: "FLASH", label: "Flashing", kind: BlipType::FLASH, layered: true },
+    HouseIcon { key: "RED", label: "Red", kind: BlipType::RED, layered: true },
+    HouseIcon { key: "GREEN", label: "Green", kind: BlipType::GREEN, layered: true },
+    HouseIcon { key: "BLUE", label: "Blue", kind: BlipType::BLUE, layered: true },
+    HouseIcon { key: "YELLOW", label: "Yellow", kind: BlipType::YELLOW, layered: true },
+    HouseIcon { key: "PINK", label: "Pink", kind: BlipType::PINK, layered: true },
+];
+
+/// The icons this game defines, in menu order.
+fn house_icons(g: &Game) -> Vec<HouseIcon> {
+    let have = g.blip_types();
+    HOUSE_ICONS.iter().copied().filter(|i| have.contains(&i.kind)).collect()
+}
+
+/// The icon chosen for a house, when it is one the game has.
+fn house_icon(g: &Game, id: &str) -> Option<HouseIcon> {
+    let key = blip_name(g, id)?;
+    house_icons(g).into_iter().find(|i| i.key == key)
+}
+
+/// The icon a house's menu row shows.
+fn icon_label(g: &Game, id: &str) -> String {
+    house_icon(g, id).map_or_else(|| String::from("default"), |i| i.label.to_string())
 }
 
 fn driveway(g: &Game, id: &str) -> Option<Driveway> {
@@ -930,6 +1039,17 @@ fn refresh_blips(g: &Game, s: &Shared) {
         match g.add_blip(BlipType::LOCATION, h.at) {
             Ok(b) => {
                 let _ = g.set_blip_name(b, &h.name);
+                // The icon the player picked for this house, if any.
+                if let Some(icon) = house_icon(g, &h.id) {
+                    let applied = if icon.layered {
+                        g.set_blip_style(b, icon.kind, true)
+                    } else {
+                        g.set_blip_type(b, icon.kind)
+                    };
+                    if let Err(e) = applied {
+                        viper::log!("safehouses: {} icon {} not applied: {e:?}", h.name, icon.key);
+                    }
+                }
                 s.borrow_mut().blips.push(b);
             }
             Err(e) => viper::log!("safehouses: no blip for {}: {e:?}", h.name),
@@ -1037,7 +1157,12 @@ impl SafeMenu {
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
             let tag = if owned(g, &h.id) { "claimed  " } else { "" };
-            rows.push(Row::submenu(h.name.clone()).detail(format!("{tag}{dist}")));
+            // The player's own note stands in for the distance: it is what they look for here.
+            let detail = match (owned(g, &h.id), note(g, &h.id)) {
+                (true, Some(text)) => format!("{tag}{text} · {dist}"),
+                _ => format!("{tag}{dist}"),
+            };
+            rows.push(Row::submenu(h.name.clone()).detail(detail));
         }
         self.state.borrow_mut().listed = list;
         Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
@@ -1078,6 +1203,8 @@ impl SafeMenu {
             Row::toggle("Claimed", owned(g, &h.id)).description("Free: a claimed house gets a blip, sleep & save and a driveway car"),
             Row::action("Go there"),
             Row::action("Set waypoint"),
+            Row::action("Note").detail(note_detail(g, &h.id)).description("Your own reminder for this house, shown here and in the house list"),
+            Row::action("Map icon").detail(icon_label(g, &h.id)).description("Pick the icon this house's map blip shows"),
             Row::action("Link lobby entrance here")
                 .detail(if has_lobby { "linked" } else { "none" })
                 .description("Pair your current spot as this safehouse's ground-floor lobby for instant Lobby <-> Room warps"),
@@ -1396,6 +1523,28 @@ impl MenuHandler for SafeMenu {
                         g.set_waypoint(h.at)?;
                         g.notify(&format!("Waypoint set: {}", h.name))?;
                     }
+                    H_NOTE => {
+                        let current = note(g, &h.id).unwrap_or_default();
+                        let open = h.clone();
+                        return g.ask_text("Note for this safehouse", &current, move |g, answer| {
+                            let Some(text) = answer else { return Ok(()) };
+                            set_note(g, &open.id, &text)?;
+                            g.notify(&if note(g, &open.id).is_some() {
+                                format!("Note saved for {}", open.name)
+                            } else {
+                                format!("Note cleared for {}", open.name)
+                            })
+                        });
+                    }
+                    H_ICON => {
+                        cycle_icon(g, &h.id)?;
+                        refresh_blips(g, &self.state);
+                        let p = self.house_page(g, &h);
+                        if let Some(page) = menu.page_mut() {
+                            page.set_rows(p.rows);
+                        }
+                        g.notify(&format!("Map icon: {}", icon_label(g, &h.id)))?;
+                    }
                     H_SET_LOBBY => {
                         let at = g.player()?.position()?;
                         fast_travel::set_custom_lobby(g, &h.id, at)?;
@@ -1429,7 +1578,7 @@ impl MenuHandler for SafeMenu {
                         }
                     }
                     H_REMOVE if h.custom => {
-                        for k in ["house", "owned", "bed", "drive", "lobby"] {
+                        for k in ["house", "owned", "bed", "drive", "lobby", "note", "blip"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
                         links_changed(&self.state);
