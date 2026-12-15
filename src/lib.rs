@@ -95,6 +95,7 @@ const PAGE_WARDROBE: u32 = 3;
 const PAGE_CLOTHES: u32 = 4;
 const PAGE_HOTEL_TRAVEL: u32 = 5;
 const PAGE_GARAGE: u32 = 6;
+const PAGE_TRAVEL: u32 = 7;
 
 // Main page rows before the house list.
 const ROW_SLEEP: usize = 0;
@@ -112,7 +113,8 @@ const ROW_PARK: usize = 11;
 const ROW_BED: usize = 12;
 const ROW_ADD: usize = 13;
 const ROW_LOG: usize = 14;
-const ROW_HOUSES: usize = 15;
+const ROW_TRAVEL: usize = 15;
+const ROW_HOUSES: usize = 16;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -154,6 +156,8 @@ struct State {
     sprint: IndoorSprintState,
     /// Houses shown on the main page, in row order (nearest first when the page was built).
     listed: Vec<House>,
+    /// Claimed houses shown on the Travel page, in row order (nearest first when the page was built).
+    listed_travel: Vec<House>,
     /// Custom lobby<->room links shown on the Hotel Fast Travel page.
     listed_links: Vec<LobbyRoomLink>,
     /// The house whose page is open.
@@ -192,6 +196,7 @@ impl Default for State {
             cfg: Config::default(),
             sprint: IndoorSprintState::default(),
             listed: Vec::new(),
+            listed_travel: Vec::new(),
             listed_links: Vec::new(),
             open: None,
             listed_cars: Vec::new(),
@@ -1299,6 +1304,7 @@ impl SafeMenu {
         let links = custom_lobby_links(g);
         let ctx_warp = fast_travel::resolve_contextual_warp(here, &links);
         let cfg = self.state.borrow().cfg;
+        let claimed_count = list.iter().filter(|h| owned(g, &h.id)).count();
 
         let mut rows = alloc::vec![
             Row::action("Sleep & save")
@@ -1331,6 +1337,12 @@ impl SafeMenu {
             Row::action("Record the bed here").description("Stand at the bed of a claimed house"),
             Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
             Row::action("Log coordinates").description("Writes custom houses, beds, lobbies and driveways to viper.log"),
+            Row::submenu("Travel")
+                .detail(match claimed_count {
+                    0 => String::from("none claimed"),
+                    n => format!("{n} claimed"),
+                })
+                .description("Jump to any claimed safehouse, nearest first"),
         ];
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
@@ -1378,6 +1390,37 @@ impl SafeMenu {
         }
         self.state.borrow_mut().listed_links = links;
         Page::new(PAGE_HOTEL_TRAVEL, "Hotel & Lobby Fast Travel", rows)
+    }
+
+    /// Every claimed safehouse, nearest first, with its distance: picking one jumps there.
+    fn travel_page(&self, g: &Game) -> Page {
+        let here = g.player().and_then(|p| p.position()).ok();
+        let mut list: Vec<House> = houses(g).into_iter().filter(|h| owned(g, &h.id)).collect();
+        if let Some(p) = here {
+            list.sort_by(|a, b| {
+                a.at.distance(p).partial_cmp(&b.at.distance(p)).unwrap_or(core::cmp::Ordering::Equal)
+            });
+        }
+        let mut rows = Vec::new();
+        for h in &list {
+            let detail = here.map_or(String::new(), |p| {
+                let d = h.at.distance(p);
+                if d >= 1000.0 { format!("{:.1} km", d / 1000.0) } else { format!("{d:.0} m") }
+            });
+            rows.push(
+                Row::action(h.name.clone())
+                    .detail(detail)
+                    .description("Jump to this safehouse"),
+            );
+        }
+        if rows.is_empty() {
+            rows.push(
+                Row::action("No claimed safehouses yet")
+                    .description("Claim a house to travel to it from here"),
+            );
+        }
+        self.state.borrow_mut().listed_travel = list;
+        Page::new(PAGE_TRAVEL, "Travel", rows)
     }
 
     fn house_page(&self, g: &Game, h: &House) -> Page {
@@ -1608,6 +1651,9 @@ impl MenuHandler for SafeMenu {
                     });
                 }
                 ROW_LOG => log_coordinates(g)?,
+                ROW_TRAVEL => {
+                    menu.push(self.travel_page(g));
+                }
                 r if r >= ROW_HOUSES => {
                     let h = self.state.borrow().listed.get(r - ROW_HOUSES).cloned();
                     if let Some(h) = h {
@@ -1661,6 +1707,17 @@ impl MenuHandler for SafeMenu {
                 }
                 _ => {}
             },
+            Event::Selected { page: PAGE_TRAVEL, row } => {
+                let maybe = self.state.borrow().listed_travel.get(row).cloned();
+                if let Some(h) = maybe {
+                    let me = g.player()?;
+                    if me.vehicle()?.is_some() {
+                        return g.notify("Exit your vehicle to use safehouse travel");
+                    }
+                    menu.close();
+                    warp_player(g, &self.state, h.at, &format!("Travelled to {}", h.name), "menu_travel")?;
+                }
+            }
             Event::Selected { page: PAGE_WARDROBE, row } => match row {
                 W_CLOTHES => {
                     menu.push(self.clothes_page(g)?);
