@@ -1,0 +1,66 @@
+# Publishes the DLL as a release asset, so a build can be downloaded even when the account's
+# Actions artifact storage is full (release assets are not part of that quota).
+#
+# This file is OURS, not part of the VIper template: a release pulled back into
+# viper-mods/mod-<id> must drop it, since the marketplace requires .github/ to match the template
+# byte for byte. It does not replace build.yml, which stays the mod CI's own build.
+name: Build release asset
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-asset
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        run: |
+          rustup set profile minimal
+          rustup target add x86_64-pc-windows-msvc
+          rustc --version && cargo --version
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          dll=$(sed -n 's/^[[:space:]]*dll[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' viper-mod.toml | head -1)
+          test -n "$dll" || { echo "::error::viper-mod.toml names no dll"; exit 1; }
+          src="target/x86_64-pc-windows-msvc/release/$dll"
+          test -f "$src" || { echo "::error::cargo did not build $src"; exit 1; }
+          mkdir -p dist
+          cp "$src" "dist/$dll"
+          sum=$(sha256sum "dist/$dll" | cut -d' ' -f1)
+          printf '%s  %s\n' "$sum" "$dll" > "dist/$dll.sha256"
+          echo "dll=$dll" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          echo "Built $dll ($(stat -c %s "dist/$dll") bytes), sha256 $sum" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish to the "build" release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DLL: ${{ steps.package.outputs.dll }}
+          SHA: ${{ steps.package.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          if ! gh release view build >/dev/null 2>&1; then
+            gh release create build --prerelease --title "Latest build" \
+              --notes "Built from \`${GITHUB_SHA}\` on every push to main. Release assets are used because the account's Actions artifact storage is full."
+          fi
+          gh release upload build "dist/$DLL" "dist/$DLL.sha256" --clobber
+          gh release edit build --notes "Built from \`${GITHUB_SHA}\` on every push to main.
+
+          $DLL — sha256 \`$SHA\`"
