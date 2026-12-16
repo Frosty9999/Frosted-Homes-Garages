@@ -102,20 +102,20 @@ const PAGE_TRAVEL: u32 = 7;
 // Main page rows before the house list.
 const ROW_SLEEP: usize = 0;
 const ROW_WARDROBE: usize = 1;
-const ROW_HEAL: usize = 2;
-const ROW_CLEAR_NPCS: usize = 3;
-const ROW_WAYPOINT: usize = 4;
-const ROW_INSTANT_WARP: usize = 5;
-const ROW_HOTEL_TRAVEL: usize = 6;
-const ROW_SPRINT_INDOORS: usize = 7;
-const ROW_HOTEL_FT_TOGGLE: usize = 8;
-const ROW_PROMPTS: usize = 9;
-const ROW_BLIPS: usize = 10;
-const ROW_BED: usize = 11;
-const ROW_ADD: usize = 12;
-const ROW_LOG: usize = 13;
-const ROW_TRAVEL: usize = 14;
-const ROW_PERSONAL: usize = 15;
+const ROW_GARAGE: usize = 2;
+const ROW_HEAL: usize = 3;
+const ROW_CLEAR_NPCS: usize = 4;
+const ROW_WAYPOINT: usize = 5;
+const ROW_INSTANT_WARP: usize = 6;
+const ROW_HOTEL_TRAVEL: usize = 7;
+const ROW_SPRINT_INDOORS: usize = 8;
+const ROW_HOTEL_FT_TOGGLE: usize = 9;
+const ROW_PROMPTS: usize = 10;
+const ROW_BLIPS: usize = 11;
+const ROW_BED: usize = 12;
+const ROW_ADD: usize = 13;
+const ROW_LOG: usize = 14;
+const ROW_TRAVEL: usize = 15;
 const ROW_HOUSES: usize = 16;
 
 // House page rows.
@@ -242,8 +242,11 @@ fn register(m: &mut Mod) {
         refresh_blips(g, &s);
 
         let s_tick = s.clone();
+        let pg_tick = pg.clone();
         g.every(30, move |g| {
             fast_tick(g, &s_tick);
+            personal::tick(g, &pg_tick);
+            personal::prompt(g, &pg_tick);
             Ok(Flow::Continue)
         });
 
@@ -254,6 +257,7 @@ fn register(m: &mut Mod) {
     let pg_unload = pg.clone();
     m.on_unload(move |g| {
         personal::cleanup(g, &pg_unload);
+        g.withdraw_prompt(personal::PROMPT_GARAGE);
         clear_blips(g, &s);
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
         let mut st = s.borrow_mut();
@@ -276,6 +280,14 @@ fn register(m: &mut Mod) {
             try_proximity_warp(g, &s_interact, "prompt");
             Ok(())
         },
+    );
+
+    // At the lot: a prompt on Down (and its own key) puts the selected car out, so the garage can
+    // be used without opening the menu.
+    let pg_prompt = pg.clone();
+    m.button_prompt(
+        ButtonPrompt::new(personal::PROMPT_GARAGE, PadButton::Down, Key::G).priority(55),
+        move |g| personal::prompt_action(g, &pg_prompt),
     );
 
     // Optional rebindable hotkeys (unbound by default so they never collide with other mods).
@@ -1152,6 +1164,9 @@ impl SafeMenu {
             Row::submenu("Wardrobe / Outfit")
                 .detail(near.as_ref().map_or(String::new(), |h| h.name.clone()))
                 .description("Save/wear outfit slots or edit your current clothes"),
+            Row::submenu("Vehicle Garage")
+                .detail(personal::detail(g, &self.pg))
+                .description("Your 10-slot garage: the selected car stands in the lot, the dropdown previews the rest"),
             Row::action("Heal & Refill")
                 .description("Restore full health and top up ammo for all carried weapons"),
             Row::action("Clear Interior NPCs")
@@ -1181,9 +1196,6 @@ impl SafeMenu {
                     n => format!("{n} claimed"),
                 })
                 .description("Jump to any claimed safehouse, nearest first"),
-            Row::submenu("VIper Garage")
-                .detail(personal::detail(g, &self.pg))
-                .description("Your 10-slot garage: Driveway face at your claimed safehouse, Garage face at a recorded indoor spot"),
         ];
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
@@ -1432,6 +1444,9 @@ impl MenuHandler for SafeMenu {
                 ROW_WARDROBE => {
                     menu.push(self.wardrobe_page(g));
                 }
+                ROW_GARAGE => {
+                    menu.push(personal::home_page(g, &self.pg));
+                }
                 ROW_HEAL => {
                     heal_and_refill(g)?;
                 }
@@ -1466,9 +1481,6 @@ impl MenuHandler for SafeMenu {
                 ROW_LOG => log_coordinates(g)?,
                 ROW_TRAVEL => {
                     menu.push(self.travel_page(g));
-                }
-                ROW_PERSONAL => {
-                    menu.push(personal::home_page(g, &self.pg));
                 }
                 r if r >= ROW_HOUSES => {
                     let h = self.state.borrow().listed.get(r - ROW_HOUSES).cloned();
