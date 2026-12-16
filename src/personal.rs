@@ -632,6 +632,23 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
                 if let Err(e) = paint::apply(&vehicle, &paints) {
                     viper::log!("garage: re-applying paint failed: {e:?}");
                 }
+                // Ground height is not the same as every vehicle model's pivot. Let the game
+                // settle driveway vehicles onto their wheels once world registration has finished.
+                if face == Face::Driveway {
+                    match vehicle.flip_upright() {
+                        Ok(()) => {
+                            if let Ok(at) = vehicle.position() {
+                                viper::log!(
+                                    "garage: grounded driveway car at ({:.2}, {:.2}, {:.2})",
+                                    at.x,
+                                    at.y,
+                                    at.z
+                                );
+                            }
+                        }
+                        Err(e) => viper::log!("garage: grounding driveway car failed: {e:?}"),
+                    }
+                }
             }
         }
         Ok(())

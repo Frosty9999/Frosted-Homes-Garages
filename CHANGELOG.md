@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.5
+
+- **Fix: driveway cars settle onto their wheels.** After a driveway car finishes spawning, Safehouses now uses the game's own vehicle-on-ground placement routine to account for model pivots that can clip into the surface when spawned at terrain height.
+
 ## v0.6.4
 
 - **New: a garage prompt that opens the menu at the garage.** Standing at a recorded garage or driveway, a prompt (D-pad Right, key `E`) opens the menu straight on that garage's page, and the menu's own key does the same when you are at one — the cars no longer need walking through the main page.
