@@ -79,6 +79,10 @@ pub struct State {
     /// The slot being spawned while its model streams in, and when that started.
     pending: Option<u8>,
     pending_at: u64,
+    /// Cars the game is still removing: parked out of the way and no longer tracked, with when
+    /// they were sent away. A spawn waits for these to be gone so the new car isn't shoved aside
+    /// by the old one, which is what put two cars side by side.
+    clearing: Vec<(ScriptHandle, u64)>,
 }
 
 impl Default for State {
@@ -90,6 +94,7 @@ impl Default for State {
             shown: None,
             pending: None,
             pending_at: 0,
+            clearing: Vec::new(),
         }
     }
 }
@@ -119,8 +124,8 @@ pub fn home_page(g: &Game<'_>, state: &Shared) -> Page {
     Page::new(PAGE_HOME, "Vehicle Garage", rows)
 }
 
-/// One of the two faces: the shown car, preview, retrieve, store, forget, swap and (on the Garage
-/// face) recording the spot.
+/// One of the two faces: the shown car, the slot picker, store, forget, swap and (on the Garage
+/// face) recording the spot. There is no separate retrieve row: picking a slot brings its car out.
 pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
     let selected = state.borrow().selected;
     let car = slots::load(g, selected);
@@ -129,24 +134,6 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
         Some(c) => format!("Preview: {}", c.name),
         None => format!("Preview: slot {slot_no} · Empty"),
     };
-    let shown = state.borrow().shown;
-    let shown_here = shown.is_some_and(|s| s.slot == selected && s.face == face);
-    let (retrieve_detail, retrieve_desc) = if car.is_none() {
-        (
-            String::from("Empty"),
-            "This slot is Empty; pick another slot from the 10-card dropdown",
-        )
-    } else if shown_here {
-        (
-            String::from("already in the lot"),
-            "The selected slot's car is already standing in the lot",
-        )
-    } else {
-        (
-            String::from("put it in the lot"),
-            "Puts the selected slot's car back in the lot",
-        )
-    };
     let forget_detail = if car.is_some() { "delete slot data" } else { "Empty" };
     let forget_desc = "Removes only this slot's data (its shown car first, never the car you're driving); the slot stays Empty and selectable";
     let swap_detail = if car.is_some() { "choose a slot" } else { "Empty" };
@@ -154,14 +141,12 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
     match face {
         Face::Driveway => {
             let claimed = driveway::claimed(g);
-            let (title, pick_detail, pick_desc, record_detail, get_detail, get_desc) = match &claimed {
+            let (title, pick_detail, pick_desc, record_detail) = match &claimed {
                 None => (
                     String::from("Driveway · no claimed safehouse"),
                     format!("slot {slot_no} · no claimed safehouse"),
                     "No claimed safehouse: claim one first; the Driveway lot is unavailable",
                     String::from("no claimed safehouse"),
-                    String::from("no claimed safehouse"),
-                    "Claim a safehouse first; the Driveway lot is unavailable",
                 ),
                 Some(safe) => {
                     let recorded = driveway::load(g, &safe.id);
@@ -175,8 +160,6 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
                             pick_detail,
                             "Stand where the cars should stand and use Set driveway here",
                             String::from("not set"),
-                            String::from("no driveway recorded"),
-                            "Stand where the cars should stand and use Set driveway here first",
                         ),
                         Some(spot) => (
                             format!("Driveway · {}", safe.name),
@@ -187,17 +170,12 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
                             } else {
                                 format!("interior {}", spot.interior)
                             },
-                            retrieve_detail,
-                            retrieve_desc,
                         ),
                     }
                 }
             };
             let rows = vec![
                 Row::submenu(label).detail(pick_detail).description(pick_desc),
-                Row::action("Retrieve this car")
-                    .detail(get_detail)
-                    .description(get_desc),
                 Row::action("Store the car you're driving")
                     .detail(if car.is_some() { "replaces this slot" } else { "name it" })
                     .description("Saves the car you're in into the selected slot, then removes it once you step out"),
@@ -234,9 +212,6 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
             };
             let rows = vec![
                 Row::submenu(label).detail(pick_detail).description(pick_desc),
-                Row::action("Retrieve this car")
-                    .detail(retrieve_detail)
-                    .description(retrieve_desc),
                 Row::action("Store the car you're driving")
                     .detail(if car.is_some() { "replaces this slot" } else { "name it" })
                     .description("Saves the car you're in into the selected slot, then removes it once you step out"),
@@ -351,34 +326,31 @@ pub fn selected(g: &Game<'_>, menu: &mut Menu, state: &Shared, page: u32, row: u
             _ => {}
         },
         PAGE_DRIVEWAY | PAGE_GARAGE => {
-            if row != 4 {
+            // Row 3 is Swap on both faces; choosing anything else abandons a half-started swap.
+            if row != 3 {
                 state.borrow_mut().swapping = None;
             }
             match row {
                 0 => menu.push(pick_page(g, state, false)),
                 1 => {
-                    retrieve(g, state)?;
-                    refresh(g, state, menu)?;
-                }
-                2 => {
                     // The text prompt can't be shown while the mod's menu is open: close it
                     // first, then ask for the name.
                     menu.close();
                     return store(g, state);
                 }
-                3 => {
+                2 => {
                     forget_selected(g, state)?;
                     refresh(g, state, menu)?;
                 }
-                4 => {
+                3 => {
                     start_swap(g, state)?;
                     menu.push(pick_page(g, state, true));
                 }
-                5 if page == PAGE_GARAGE => {
+                4 if page == PAGE_GARAGE => {
                     record_garage_location(g, state)?;
                     refresh(g, state, menu)?;
                 }
-                5 if page == PAGE_DRIVEWAY => {
+                4 if page == PAGE_DRIVEWAY => {
                     record_driveway(g, state)?;
                     refresh(g, state, menu)?;
                 }
@@ -463,6 +435,11 @@ fn sync(g: &Game<'_>, state: &Shared) -> Result<()> {
 }
 
 /// Removes the shown car from the world and stops tracking it.
+///
+/// The game removes a vehicle a frame or two after being asked, so the car is first moved far out
+/// of the way: a car still standing at the spot would collide with the one replacing it and shove
+/// it aside, which is what left two cars side by side. The handle is remembered until the game is
+/// done with it, so the next spawn can wait for the spot to be clear.
 fn put_away(g: &Game<'_>, state: &Shared) -> Result<()> {
     let Some(shown) = state.borrow().shown else {
         return Ok(());
@@ -476,35 +453,40 @@ fn put_away(g: &Game<'_>, state: &Shared) -> Result<()> {
         let _ = g.remove_blip(blip);
     }
     state.borrow_mut().shown = None;
-    delete_vehicle(g, shown.handle)
+    // Out of the world before it is asked to go, so it can't be in the way meanwhile.
+    if let Ok(entity) = g.entity_from_handle(shown.handle) {
+        let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
+    }
+    if delete_vehicle(g, shown.handle).is_err() {
+        viper::log!("garage: the game would not remove the car leaving the lot");
+    }
+    state.borrow_mut().clearing.push((shown.handle, g.now_ms()));
+    Ok(())
 }
 
-/// The whole car is put back into the garage: the entity and its blip are removed.
-fn retrieve(g: &Game<'_>, state: &Shared) -> Result<()> {
-    let selected = state.borrow().selected;
-    let face = state.borrow().face;
-    let Some(car) = slots::load(g, selected) else {
-        return Err(Error::Refused("this slot is Empty"));
-    };
-    if state.borrow().shown.is_some_and(|s| s.slot == selected && s.face == face) {
-        return g.notify(&format!("{} is already in the lot", car.name));
-    }
-    if face_anchor(g, face).is_none() {
-        return Err(Error::Refused(match face {
-            Face::Driveway => {
-                "no driveway recorded for this house (stand where the cars should stand and use Set driveway here)"
-            }
-            Face::Garage => "no garage location recorded (stand indoors and use Set garage location here)",
-        }));
-    }
-    g.notify(&format!("Retrieving {}...", car.name))?;
-    sync(g, state)
+/// How far below the map a car being removed is parked, out of the way of anything.
+const GONE_Z: f32 = -1000.0;
+
+/// How long to wait for the game to finish removing a car before spawning the next one anyway.
+const CLEAR_WAIT_MS: u64 = 1500;
+
+/// Whether cars sent away are all gone; anything the game has dropped is forgotten, and one the
+/// game keeps for too long is given up on so a spawn is never blocked forever.
+fn spot_is_clear(g: &Game<'_>, state: &Shared) -> bool {
+    let now = g.now_ms();
+    let mut st = state.borrow_mut();
+    st.clearing.retain(|&(handle, at)| {
+        let waited = now.saturating_sub(at);
+        // Still there and not yet given up on: wait.
+        g.entity_from_handle(handle).is_ok() && waited < CLEAR_WAIT_MS
+    });
+    st.clearing.is_empty()
 }
 
 /// Starts spawning the selected slot's car, once its model has streamed in.
 fn start_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()> {
     if state.borrow().pending.is_some() {
-        return Err(Error::Refused("a car is already being retrieved"));
+        return Err(Error::Refused("a car is already being brought out"));
     }
     {
         let mut st = state.borrow_mut();
@@ -525,6 +507,17 @@ fn start_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()>
 /// Spawns the saved car at the face's spot, applies its paints and tracks it as the shown car.
 fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()> {
     if state.borrow().pending != Some(slot) {
+        return Ok(());
+    }
+    // The car leaving the lot may still be there for a frame: spawning now would put the two
+    // together and physics would shove the new one aside. Wait for the spot, then go ahead.
+    if !spot_is_clear(g, state) {
+        let shared = Rc::clone(state);
+        g.after(120, move |g| {
+            // A failure here is retried by the caller's own guard, not reported twice.
+            let _ = finish_spawn(g, &shared, slot, face);
+            Ok(())
+        });
         return Ok(());
     }
     let Some(car) = slots::load(g, slot) else {
@@ -619,9 +612,19 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
     Ok(())
 }
 
-/// Keeps the lot honest: a car the game removed stops being tracked, and leaving the area puts the
-/// shown car back into the garage (unless the player is driving it, which makes it their car).
+/// Keeps the lot honest: a car the game removed stops being tracked, a car still waiting to be
+/// removed is kept out of the way, and leaving the area puts the shown car back into the garage
+/// (unless the player is driving it, which makes it their car).
 pub fn tick(g: &Game<'_>, state: &Shared) {
+    // Cars sent away but not gone yet: keep asking, and keep them below the map so they can't be
+    // in the lot or in the shot with the car replacing them.
+    let clearing: Vec<ScriptHandle> = state.borrow().clearing.iter().map(|&(h, _)| h).collect();
+    for handle in clearing {
+        if let Ok(entity) = g.entity_from_handle(handle) {
+            let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
+            let _ = delete_vehicle(g, handle);
+        }
+    }
     let Some(shown) = state.borrow().shown else {
         return;
     };
@@ -683,7 +686,7 @@ pub fn prompt_action(g: &Game<'_>, state: &Shared) -> Result<()> {
     if state.borrow().shown.is_some_and(|s| s.slot == selected) {
         return g.notify(&format!("{} is already in the lot", car.name));
     }
-    g.notify(&format!("Retrieving {}...", car.name))?;
+    g.notify(&format!("Bringing {} out...", car.name))?;
     sync(g, state)
 }
 
@@ -776,8 +779,11 @@ fn finish_swap(g: &Game<'_>, state: &Shared, source: u8, target: u8) -> Result<(
     Ok(())
 }
 
-/// Stores the car the player is driving into the selected slot, asks its name, then removes it once
-/// they step out. The slot's previous car (if it was the one in the lot) is put away first.
+/// Stores the car the player is driving into the selected slot.
+///
+/// The car keeps running while they are in it; once they step out it is despawned and the slot's
+/// car is placed in the lot in its place — one car, in the one spot. Any other car the lot was
+/// showing is put away first, so nothing is left standing beside it.
 fn store(g: &Game<'_>, state: &Shared) -> Result<()> {
     let selected = state.borrow().selected;
     let me = g.player()?;
@@ -794,27 +800,37 @@ fn store(g: &Game<'_>, state: &Shared) -> Result<()> {
             return Ok(());
         };
         let car = SlotCar { model, name, paints };
-        // The slot's own car leaves the lot: the car being stored takes its place.
-        if shared.borrow().shown.is_some_and(|s| s.slot == selected) {
+        // A car the lot was showing leaves now; the driven car takes its place once they step out.
+        if shared.borrow().shown.is_some() {
             put_away(g, &shared)?;
         }
         slots::save(g, selected, &car)?;
         g.notify(&format!("{} stored in slot {}", car.name, selected as usize + 1))?;
-        // It comes back into the lot as the selected slot's car once they step out.
-        let face = shared.borrow().face;
         if !player_driving(g, handle) {
+            // Stored from a car they had already left: put the slot's car in the lot now.
             shared.borrow_mut().pending = Some(selected);
             shared.borrow_mut().pending_at = g.now_ms();
-            let _ = finish_spawn(g, &shared, selected, face);
-            return Ok(());
+            let face = shared.borrow().face;
+            return finish_spawn(g, &shared, selected, face);
         }
         let shared = Rc::clone(&shared);
         g.every(250, move |g| {
             if player_driving(g, handle) {
                 return Ok(Flow::Continue);
             }
-            shared.borrow_mut().pending = Some(selected);
-            shared.borrow_mut().pending_at = g.now_ms();
+            // They stepped out: the car they drove goes away and its slot's car takes the spot.
+            if let Ok(entity) = g.entity_from_handle(handle) {
+                let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
+            }
+            if delete_vehicle(g, handle).is_err() {
+                viper::log!("garage: the game would not remove the stored car");
+            }
+            {
+                let mut st = shared.borrow_mut();
+                st.clearing.push((handle, g.now_ms()));
+                st.pending = Some(selected);
+                st.pending_at = g.now_ms();
+            }
             let face = shared.borrow().face;
             let _ = finish_spawn(g, &shared, selected, face);
             Ok(Flow::Stop)
@@ -828,10 +844,15 @@ pub fn cleanup(g: &Game<'_>, state: &Shared) {
     state.borrow_mut().pending = None;
     state.borrow_mut().pending_at = 0;
     state.borrow_mut().swapping = None;
+    state.borrow_mut().clearing.clear();
     let shown = state.borrow_mut().shown.take();
     if let Some(s) = shown {
         if let Some(blip) = s.blip {
             let _ = g.remove_blip(blip);
+        }
+        // Out of the way first, so a car the game is slow to remove isn't left in the lot.
+        if let Ok(entity) = g.entity_from_handle(s.handle) {
+            let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
         }
         if let Err(e) = delete_vehicle(g, s.handle) {
             viper::log!("garage: could not remove the shown car on unload: {e:?}");
