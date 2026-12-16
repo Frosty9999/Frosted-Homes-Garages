@@ -153,26 +153,50 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
     match face {
         Face::Driveway => {
             let claimed = driveway::claimed(g);
-            let (title, pick_detail, pick_desc) = match &claimed {
+            let (title, pick_detail, pick_desc, record_detail, get_detail, get_desc) = match &claimed {
                 None => (
                     String::from("Driveway · no claimed safehouse"),
                     format!("slot {slot_no} · no claimed safehouse"),
                     "No claimed safehouse: claim one first; the Driveway lot is unavailable",
+                    String::from("no claimed safehouse"),
+                    String::from("no claimed safehouse"),
+                    "Claim a safehouse first; the Driveway lot is unavailable",
                 ),
-                Some(safe) => (
-                    format!("Driveway · {}", safe.name),
-                    match &car {
+                Some(safe) => {
+                    let recorded = driveway::load(g, &safe.id);
+                    let pick_detail = match &car {
                         Some(c) => format!("slot {slot_no} · {} · {}", c.name, safe.name),
                         None => format!("slot {slot_no} · Empty · {}", safe.name),
-                    },
-                    "Pick any slot from the 10-card dropdown; the lot then shows that car",
-                ),
+                    };
+                    match recorded {
+                        None => (
+                            format!("Driveway · {}", safe.name),
+                            pick_detail,
+                            "Stand where the cars should stand and use Set driveway here",
+                            String::from("not set"),
+                            String::from("no driveway recorded"),
+                            "Stand where the cars should stand and use Set driveway here first",
+                        ),
+                        Some(spot) => (
+                            format!("Driveway · {}", safe.name),
+                            pick_detail,
+                            "Pick any slot from the 10-card dropdown; the lot then shows that car",
+                            if spot.interior == 0 {
+                                String::from("outside")
+                            } else {
+                                format!("interior {}", spot.interior)
+                            },
+                            retrieve_detail,
+                            retrieve_desc,
+                        ),
+                    }
+                }
             };
             let rows = vec![
                 Row::submenu(label).detail(pick_detail).description(pick_desc),
                 Row::action("Retrieve this car")
-                    .detail(retrieve_detail)
-                    .description(retrieve_desc),
+                    .detail(get_detail)
+                    .description(get_desc),
                 Row::action("Store the car you're driving")
                     .detail(if car.is_some() { "replaces this slot" } else { "name it" })
                     .description("Saves the car you're in into the selected slot, then removes it once you step out"),
@@ -182,6 +206,9 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
                 Row::action("Swap this slot")
                     .detail(swap_detail)
                     .description(swap_desc),
+                Row::action("Set driveway here")
+                    .detail(record_detail)
+                    .description("Records your current position and heading as this safehouse's driveway, where its cars stand"),
             ];
             Ok(Page::new(PAGE_DRIVEWAY, title, rows))
         }
@@ -350,6 +377,10 @@ pub fn selected(g: &Game<'_>, menu: &mut Menu, state: &Shared, page: u32, row: u
                     record_garage_location(g, state)?;
                     refresh(g, state, menu)?;
                 }
+                5 if page == PAGE_DRIVEWAY => {
+                    record_driveway(g, state)?;
+                    refresh(g, state, menu)?;
+                }
                 _ => {}
             }
         }
@@ -389,9 +420,14 @@ pub fn selected(g: &Game<'_>, menu: &mut Menu, state: &Shared, page: u32, row: u
 // ---- The lot ------------------------------------------------------------------------------------
 
 /// Where the face's lot is, when the face is usable.
+///
+/// The Driveway lot is the recorded driveway of the nearest claimed safehouse: a house with none
+/// recorded has no lot, so nothing is dropped on ground the player never chose.
 fn face_anchor(g: &Game<'_>, face: Face) -> Option<Vec3> {
     match face {
-        Face::Driveway => driveway::claimed(g).map(|safe| safe.at),
+        Face::Driveway => driveway::claimed(g)
+            .and_then(|safe| driveway::load(g, &safe.id))
+            .map(|spot| spot.at),
         Face::Garage => indoor::load(g).map(|location| location.at),
     }
 }
@@ -454,7 +490,9 @@ fn retrieve(g: &Game<'_>, state: &Shared) -> Result<()> {
     }
     if face_anchor(g, face).is_none() {
         return Err(Error::Refused(match face {
-            Face::Driveway => "no claimed safehouse for the Driveway lot",
+            Face::Driveway => {
+                "no driveway recorded for this house (stand where the cars should stand and use Set driveway here)"
+            }
             Face::Garage => "no garage location recorded (stand indoors and use Set garage location here)",
         }));
     }
@@ -498,7 +536,13 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
                 state.borrow_mut().pending = None;
                 return Err(Error::Refused("no claimed safehouse for the Driveway lot"));
             };
-            driveway::space_spot(safe.at, slot)
+            let Some(spot) = driveway::load(g, &safe.id) else {
+                state.borrow_mut().pending = None;
+                return Err(Error::Refused(
+                    "no driveway recorded for this house (stand where the cars should stand and use Set driveway here)",
+                ));
+            };
+            driveway::space_spot(spot, slot)
         }
         Face::Garage => match indoor::load(g) {
             Some(location) => (location.at, location.heading),
@@ -633,6 +677,23 @@ pub fn prompt_action(g: &Game<'_>, state: &Shared) -> Result<()> {
     }
     g.notify(&format!("Retrieving {}...", car.name))?;
     sync(g, state)
+}
+
+/// Records the player's current position and heading as the nearest claimed safehouse's driveway,
+/// for the Driveway face. The first car's space is exactly where the player stands.
+fn record_driveway(g: &Game<'_>, state: &Shared) -> Result<()> {
+    let Some(safe) = driveway::claimed(g) else {
+        return Err(Error::Refused("no claimed safehouse to record a driveway for"));
+    };
+    let spot = driveway::spot_here(g, &safe.id)?;
+    // The car in the lot was placed at the old driveway, or has none: put it away and re-place it.
+    let _ = put_away(g, state);
+    sync(g, state)?;
+    g.notify(&format!(
+        "{}: driveway recorded ({:.1}, {:.1}, {:.1})",
+        safe.name, spot.at.x, spot.at.y, spot.at.z
+    ))?;
+    Ok(())
 }
 
 /// Records the player's current indoor position and heading (and the interior they are in) for the

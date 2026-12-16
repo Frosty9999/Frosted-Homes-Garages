@@ -1690,6 +1690,8 @@ impl MenuHandler for SafeMenu {
                         for k in ["house", "owned", "bed", "lobby", "note", "blip", "safe"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
+                        // The garage's driveway is per house, so it goes with the house.
+                        driveway::clear(g, &h.id);
                         links_changed(&self.state);
                         refresh_blips(g, &self.state);
                         menu.close();
