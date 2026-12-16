@@ -52,6 +52,18 @@ use indoor_sprint::IndoorSprintState;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Keep menu cells within VIper 0.3.12's fixed label/detail columns, which overlap by 40 px.
+pub(crate) fn menu_cell(text: &str) -> String {
+    const MAX_CHARS: usize = 18;
+    let mut chars = text.chars();
+    let mut clipped: String = chars.by_ref().take(MAX_CHARS).collect();
+    if chars.next().is_some() {
+        let _ = clipped.pop();
+        clipped.push('…');
+    }
+    clipped
+}
+
 /// Interiors the game has for safehouses, motels and houses (interior position, not the door).
 const BUILT_IN: &[(&str, &str, f32, f32, f32)] = &[
     (HOTEL_SUITE_ID, "Ch.4 Hotel - Suite 701", HOTEL_SUITE_701.x, HOTEL_SUITE_701.y, HOTEL_SUITE_701.z),
@@ -506,7 +518,7 @@ fn links_changed(s: &Shared) {
 
 /// The house page's note row's right-hand side: the note itself, or a hint when there is none.
 fn note_detail(g: &Game, id: &str) -> String {
-    note(g, id).unwrap_or_else(|| String::from("none"))
+    menu_cell(&note(g, id).unwrap_or_else(|| String::from("none")))
 }
 
 /// Moves a house to the next map icon in the list: the plain marker first, then each icon the game
@@ -1201,32 +1213,32 @@ impl SafeMenu {
 
         let rows = alloc::vec![
             Row::submenu("Safehouses")
-                .detail(match claimed_count {
+                .detail(menu_cell(&match claimed_count {
                     0 => format!("{} · none claimed", list.len()),
                     n => format!("{} · {n} claimed", list.len()),
-                })
+                }))
                 .description("Manage every safehouse, grouped by what kind of place it is"),
             Row::submenu("Travel")
-                .detail(match claimed_count {
+                .detail(menu_cell(&match claimed_count {
                     0 => String::from("none claimed"),
                     n => format!("{n} claimed"),
-                })
+                }))
                 .description("Jump to any claimed safehouse, nearest first"),
-            Row::submenu("Hotel & Lobby Fast Travel")
+            Row::submenu("Hotel/Lobby Travel")
                 .detail(format!("{} pair(s)", 1 + links.len()))
                 .description("Direct jumps between Ch.4 Hotel Lobby & Suite 701 or link a lobby to any safehouse"),
             Row::toggle("Sprint Indoors", cfg.sprint_indoors)
                 .description("Jog and sprint freely inside safehouses, hotels, and interiors (no forced slow-walk)"),
-            Row::toggle("Hotel Lobby <-> Room Fast Travel", cfg.hotel_fast_travel)
+            Row::toggle("Hotel Room Warp", cfg.hotel_fast_travel)
                 .description("Enable instant elevator-skip fast travel between hotel lobbies and upstairs rooms"),
-            Row::toggle("Lobby & Elevator Prompts [E]", cfg.lobby_auto_prompt)
+            Row::toggle("Lobby Prompts [E]", cfg.lobby_auto_prompt)
                 .description("Show [E] / D-Pad Right warp prompts at Ch.4 Hotel elevators, Suite 701, and linked lobbies"),
-            Row::toggle("Map blips for claimed houses", cfg.map_blips),
-            Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
+            Row::toggle("House Map Blips", cfg.map_blips),
+            Row::action("Add Safehouse").description("For houses not in the list; claim it after"),
             Row::action("Log coordinates").description("Writes custom houses, beds and lobbies to viper.log"),
         ];
         self.state.borrow_mut().listed = list;
-        Page::new(PAGE_MAIN, format!("Frosted Homes & Garages v{VERSION}"), rows)
+        Page::new(PAGE_MAIN, format!("Frosted v{VERSION}"), rows)
     }
 
     fn current_safehouse_page(&self, g: &Game, house: &House) -> Page {
@@ -1237,20 +1249,19 @@ impl SafeMenu {
         let has_bed = bed(g, &house.id).is_some();
         let rows = alloc::vec![
             Row::submenu("Vehicle Garage")
-                .detail(personal::detail(g))
+                .detail(menu_cell(&personal::detail(g)))
                 .description("Open this safehouse's Driveway or the indoor Garage face; manage all 10 saved vehicles"),
             Row::action("Sleep & save")
-                .detail(house.name.clone())
                 .description("Rest for 8 hours, heal, and autosave at this claimed safehouse"),
             Row::submenu("Wardrobe / Outfit")
                 .description("Save or wear outfits, or edit the clothes you are wearing"),
             Row::action("Heal & Refill")
                 .description("Restore full health and top up ammo for all carried weapons"),
-            Row::action("Clear Interior NPCs")
+            Row::action("Clear House NPCs")
                 .description("Remove NPCs inside this safehouse floor (within 25 m)"),
-            Row::action(format!("Waypoint to {}", house.name)),
-            Row::action(warp.menu_label)
-                .detail(warp.menu_detail)
+            Row::action("Set waypoint"),
+            Row::action(menu_cell(&warp.menu_label))
+                .detail(menu_cell(&warp.menu_detail))
                 .description("Instant Lobby <-> Room shortcut (skips elevators & stairs)"),
             Row::toggle("Safe Zone", safe_zone(g, &house.id))
                 .description("Clear your wanted level while inside this claimed house"),
@@ -1258,17 +1269,17 @@ impl SafeMenu {
                 .detail(note_detail(g, &house.id))
                 .description("Your reminder for this safehouse, shown in the house list"),
             Row::action("Map icon")
-                .detail(icon_label(g, &house.id))
+                .detail(menu_cell(&icon_label(g, &house.id)))
                 .description("Cycle this safehouse's map blip icon"),
-            Row::action("Link lobby entrance here")
+            Row::action("Link Lobby Here")
                 .detail(if has_lobby { "linked" } else { "none" })
                 .description("Pair your current spot with this safehouse for Lobby <-> Room travel"),
-            Row::action("Forget the lobby link").detail(if has_lobby { "set" } else { "none" }),
-            Row::action("Record the bed here").detail(if has_bed { "already recorded" } else { "not set" }),
+            Row::action("Forget Lobby Link").detail(if has_lobby { "set" } else { "none" }),
+            Row::action("Record bed here").detail(if has_bed { "recorded" } else { "not set" }),
             Row::action("Forget the bed").detail(if has_bed { "set" } else { "none" }),
         ];
         self.state.borrow_mut().open = Some(house.clone());
-        Page::new(PAGE_CURRENT_SAFEHOUSE, format!("Current Safehouse · {}", house.name), rows)
+        Page::new(PAGE_CURRENT_SAFEHOUSE, "Current Safehouse", rows)
     }
 
     fn safehouses_page(&self, g: &Game) -> Page {
@@ -1310,8 +1321,8 @@ impl SafeMenu {
                 _ => format!("{tag}{dist}"),
             };
             rows.push(
-                Row::submenu(h.name.clone())
-                    .detail(detail)
+                Row::submenu(menu_cell(&h.name))
+                    .detail(menu_cell(&detail))
                     .description(blips::menu_detail(kind, owned(g, &h.id))),
             );
         }
@@ -1322,29 +1333,29 @@ impl SafeMenu {
     fn hotel_travel_page(&self, g: &Game) -> Page {
         let links = custom_lobby_links(g);
         let mut rows = alloc::vec![
-            Row::action("Ch.4 Hotel -> Suite 701 (7th Floor)")
+            Row::action("Hotel -> Suite 701")
                 .detail("Room")
                 .description("Instant elevator-skip straight into Chapter 4 Hotel Suite 701"),
-            Row::action("Ch.4 Hotel -> Ground Floor Lobby")
+            Row::action("Hotel -> Lobby")
                 .detail("Lobby")
                 .description("Instant elevator-skip down to Chapter 4 Hotel Lobby (Elevator B)"),
-            Row::action("Link Lobby Entrance Here (Nearest House)")
+            Row::action("Link Nearest Lobby")
                 .description("Stand in any motel/apartment lobby within 120 m of a safehouse to pair Lobby <-> Room warps"),
         ];
         for link in &links {
             rows.push(
-                Row::action(format!("{} -> Room", link.building_name))
-                    .detail("Custom")
+                Row::action("Warp to Room")
+                    .detail(menu_cell(&link.building_name))
                     .description("Instant warp to this safehouse's room"),
             );
             rows.push(
-                Row::action(format!("{} -> Lobby", link.building_name))
-                    .detail("Custom")
+                Row::action("Warp to Lobby")
+                    .detail(menu_cell(&link.building_name))
                     .description("Instant warp to this safehouse's linked lobby entrance"),
             );
         }
         self.state.borrow_mut().listed_links = links;
-        Page::new(PAGE_HOTEL_TRAVEL, "Hotel & Lobby Fast Travel", rows)
+        Page::new(PAGE_HOTEL_TRAVEL, "Hotel / Lobby", rows)
     }
 
     /// Every claimed safehouse, nearest first, with its distance: picking one jumps there.
@@ -1363,14 +1374,14 @@ impl SafeMenu {
                 if d >= 1000.0 { format!("{:.1} km", d / 1000.0) } else { format!("{d:.0} m") }
             });
             rows.push(
-                Row::action(h.name.clone())
-                    .detail(detail)
+                Row::action(menu_cell(&h.name))
+                    .detail(menu_cell(&detail))
                     .description("Jump to this safehouse"),
             );
         }
         if rows.is_empty() {
             rows.push(
-                Row::action("No claimed safehouses yet")
+                Row::action("No claimed homes")
                     .description("Claim a house to travel to it from here"),
             );
         }
@@ -1383,16 +1394,16 @@ impl SafeMenu {
         let kind = blips::kind(h);
         let mut rows = alloc::vec![
             Row::toggle("Claimed", owned(g, &h.id))
-                .detail(kind.label())
+                .detail(menu_cell(kind.label()))
                 .description("Free: a claimed house gets a blip, sleep & save and a safe zone"),
             Row::action("Go there"),
             Row::action("Set waypoint"),
             Row::action("Note").detail(note_detail(g, &h.id)).description("Your own reminder for this house, shown here and in the house list"),
-            Row::action("Map icon").detail(icon_label(g, &h.id)).description("Pick the icon this house's map blip shows"),
-            Row::action("Link lobby entrance here")
+            Row::action("Map icon").detail(menu_cell(&icon_label(g, &h.id))).description("Pick the icon this house's map blip shows"),
+            Row::action("Link Lobby Here")
                 .detail(if has_lobby { "linked" } else { "none" })
                 .description("Pair your current spot as this safehouse's ground-floor lobby for instant Lobby <-> Room warps"),
-            Row::action("Forget the lobby link").detail(if has_lobby { "set" } else { "none" }),
+            Row::action("Forget Lobby Link").detail(if has_lobby { "set" } else { "none" }),
             Row::action("Forget the bed").detail(if bed(g, &h.id).is_some() { "set" } else { "none" }),
             Row::toggle("Safe zone", safe_zone(g, &h.id))
                 .description("Clear your wanted level while you're inside this claimed house"),
@@ -1401,7 +1412,7 @@ impl SafeMenu {
             rows.push(Row::action("Remove this house"));
         }
         self.state.borrow_mut().open = Some(h.clone());
-        Page::new(PAGE_HOUSE, h.name.clone(), rows)
+        Page::new(PAGE_HOUSE, menu_cell(&h.name), rows)
     }
 
     fn wardrobe_page(&self, g: &Game) -> Page {
@@ -1410,13 +1421,13 @@ impl SafeMenu {
             if n == 0 { "empty".to_string() } else { format!("{n} items") }
         };
         let rows = alloc::vec![
-            Row::submenu("Edit current clothes").description("View worn items, take pieces off, or put everything back"),
-            Row::action("Save current outfit -> Slot 1").description("Persist what you wear now to Slot 1"),
-            Row::action("Wear Outfit Slot 1").detail(slot_detail(1)),
-            Row::action("Save current outfit -> Slot 2").description("Persist what you wear now to Slot 2"),
-            Row::action("Wear Outfit Slot 2").detail(slot_detail(2)),
-            Row::action("Save current outfit -> Slot 3").description("Persist what you wear now to Slot 3"),
-            Row::action("Wear Outfit Slot 3").detail(slot_detail(3)),
+            Row::submenu("Edit clothes").description("View worn items, take pieces off, or restore everything"),
+            Row::action("Save Outfit 1").description("Persist what you wear now to outfit slot 1"),
+            Row::action("Wear Outfit 1").detail(slot_detail(1)),
+            Row::action("Save Outfit 2").description("Persist what you wear now to outfit slot 2"),
+            Row::action("Wear Outfit 2").detail(slot_detail(2)),
+            Row::action("Save Outfit 3").description("Persist what you wear now to outfit slot 3"),
+            Row::action("Wear Outfit 3").detail(slot_detail(3)),
         ];
         Page::new(PAGE_WARDROBE, "Wardrobe", rows)
     }
@@ -1443,19 +1454,19 @@ impl SafeMenu {
         for p in &pieces {
             if current != Some(p.slot) {
                 let count = pieces.iter().filter(|o| o.slot == p.slot).count();
-                rows.push(Row::action(clothing::group_label(p.slot, count)));
+                rows.push(Row::action(menu_cell(&clothing::group_label(p.slot, count))));
                 current = Some(p.slot);
             }
             rows.push(
-                Row::action(p.label())
-                    .detail(p.detail())
+                Row::action(menu_cell(&p.label()))
+                    .detail(menu_cell(&p.detail()))
                     .description("Select to take this piece off"),
             );
         }
         if rows.is_empty() {
             rows.push(Row::action("Nothing worn").description("This character has no clothing items to edit"));
         }
-        rows.push(Row::action("Put everything back").description("Restore what you wore when this page opened"));
+        rows.push(Row::action("Restore clothes").description("Restore what you wore when this page opened"));
         Ok(Page::new(PAGE_CLOTHES, "Current Clothes", rows))
     }
 }

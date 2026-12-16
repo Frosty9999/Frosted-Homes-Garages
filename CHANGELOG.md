@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.10
+
+- **Fix menu text collisions:** shorten menu labels and compact right-column values to fit VIper 0.3.12's fixed menu columns; truncate player-defined names safely, and use concise titles and actions throughout safehouse, travel, wardrobe, and garage pages.
+
 ## v0.6.9
 
 - **Standalone VIper identity:** the Cargo/runtime package, DLL, and VIper store ID are now uniquely `viper-frosted-homes-garages`, `viper_frosted_homes_garages.dll`, and `frosted-homes-garages`. The `nearest_claimed` export keeps its name under the new package namespace; the companion VIper Garage caller is updated. Save keys remain the same, but VIper now stores them under `mods/viper-frosted-homes-garages/`; copy the contents of the previous `mods/viper-safehouses/` folder there, and copy the old launcher config to `mods/viper_frosted_homes_garages.toml` once to migrate data/settings.

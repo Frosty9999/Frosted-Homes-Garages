@@ -227,8 +227,8 @@ pub fn resolve_contextual_warp(here: Option<Vec3>, custom_links: &[LobbyRoomLink
         if near_suite && (!near_lobby || dz_suite <= dz_lobby) {
             return ContextualWarp {
                 direction: TravelDirection::RoomToLobby,
-                menu_label: String::from("Instant Warp -> Hotel Lobby"),
-                menu_detail: String::from("Ch.4 Suite 701 -> Lobby"),
+                menu_label: String::from("Warp to Lobby"),
+                menu_detail: String::from("Suite 701"),
                 destination: HOTEL_ELEVATOR_B,
                 arrived_msg: String::from("Warped down to Ch.4 Hotel - Lobby"),
             };
@@ -236,8 +236,8 @@ pub fn resolve_contextual_warp(here: Option<Vec3>, custom_links: &[LobbyRoomLink
         if near_lobby {
             return ContextualWarp {
                 direction: TravelDirection::LobbyToRoom,
-                menu_label: String::from("Instant Warp -> Suite 701"),
-                menu_detail: String::from("Ch.4 Lobby -> 7th Floor"),
+                menu_label: String::from("Warp to Suite"),
+                menu_detail: String::from("Suite 701"),
                 destination: HOTEL_SUITE_701,
                 arrived_msg: String::from("Warped up to Ch.4 Hotel - Suite 701"),
             };
@@ -261,8 +261,8 @@ pub fn resolve_contextual_warp(here: Option<Vec3>, custom_links: &[LobbyRoomLink
                         d,
                         ContextualWarp {
                             direction: TravelDirection::RoomToLobby,
-                            menu_label: format!("Instant Warp -> {} Lobby", link.building_name),
-                            menu_detail: String::from("Room -> Lobby"),
+                            menu_label: String::from("Warp to Lobby"),
+                            menu_detail: crate::menu_cell(&link.building_name),
                             destination: link.lobby,
                             arrived_msg: format!("Warped down to {} Lobby", link.building_name),
                         },
@@ -275,8 +275,8 @@ pub fn resolve_contextual_warp(here: Option<Vec3>, custom_links: &[LobbyRoomLink
                         d,
                         ContextualWarp {
                             direction: TravelDirection::LobbyToRoom,
-                            menu_label: format!("Instant Warp -> {}", link.building_name),
-                            menu_detail: String::from("Lobby -> Room"),
+                            menu_label: String::from("Warp to Room"),
+                            menu_detail: crate::menu_cell(&link.building_name),
                             destination: link.room,
                             arrived_msg: format!("Warped up to {}", link.building_name),
                         },
@@ -291,8 +291,8 @@ pub fn resolve_contextual_warp(here: Option<Vec3>, custom_links: &[LobbyRoomLink
 
     ContextualWarp {
         direction: TravelDirection::DefaultToSuite,
-        menu_label: String::from("Instant Hotel Warp -> Suite 701"),
-        menu_detail: String::from("Ch.4 Hotel"),
+        menu_label: String::from("Warp to Suite"),
+        menu_detail: String::from("Hotel"),
         destination: HOTEL_SUITE_701,
         arrived_msg: String::from("Warped to Ch.4 Hotel - Suite 701"),
     }

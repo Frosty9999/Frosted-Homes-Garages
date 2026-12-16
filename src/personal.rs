@@ -109,7 +109,7 @@ pub type Shared = Rc<RefCell<State>>;
 
 /// The main page rows' detail: how many vehicles are stored out of the 10-slot capacity.
 pub fn detail(g: &Game<'_>) -> String {
-    format!("{}/{} vehicles stored", slots::occupied(g).len(), SLOTS)
+    format!("{}/{} stored", slots::occupied(g).len(), SLOTS)
 }
 
 /// The garage's home page: its two faces.
@@ -133,8 +133,8 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
     let car = slots::load(g, selected);
     let count = slots::occupied(g).len();
     let label = match &car {
-        Some(c) => format!("Preview: {}", c.name),
-        None => String::from("Choose a stored vehicle"),
+        Some(c) => crate::menu_cell(&c.name),
+        None => String::from("Choose vehicle"),
     };
     let picker_detail = format!("{count}/{SLOTS} stored");
     let picker_desc = if count == 0 {
@@ -143,7 +143,7 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
         "Pick from saved vehicles only; the garage holds up to 10."
     };
     let store_detail = match slots::first_empty(g) {
-        Some(slot) => format!("{count}/{SLOTS} stored · next slot {}", slot as usize + 1),
+        Some(slot) => format!("{count}/{SLOTS} · next {}", slot as usize + 1),
         None => format!("{SLOTS}/{SLOTS} full"),
     };
     let store_desc = if count < SLOTS {
@@ -151,72 +151,60 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
     } else {
         "All 10 slots are full. Forget a vehicle before storing another."
     };
-    let forget_detail = if car.is_some() { "delete vehicle data" } else { "no vehicle selected" };
+    let forget_detail = if car.is_some() { "remove save" } else { "none selected" };
     let forget_desc = "Removes the selected vehicle's saved data and its shown car, never the car you're driving";
-    let swap_detail = if car.is_some() { "choose a saved vehicle" } else { "no vehicle selected" };
+    let swap_detail = if car.is_some() { "choose saved car" } else { "none selected" };
     let swap_desc = "Choose another saved vehicle to exchange slots, or move this vehicle into the next open slot";
     match face {
         Face::Driveway => {
             let claimed = driveway::claimed(g);
-            let (title, record_detail) = match &claimed {
-                None => (
-                    String::from("Driveway · no claimed safehouse"),
-                    String::from("no claimed safehouse"),
-                ),
-                Some(safe) => (
-                    format!("Driveway · {}", safe.name),
-                    match driveway::load(g, &safe.id) {
-                        None => String::from("not set"),
-                        Some(spot) if spot.interior == 0 => String::from("outside"),
-                        Some(spot) => format!("interior {}", spot.interior),
-                    },
-                ),
+            let record_detail = match &claimed {
+                None => String::from("no house"),
+                Some(safe) => match driveway::load(g, &safe.id) {
+                    None => String::from("not set"),
+                    Some(spot) if spot.interior == 0 => String::from("outside"),
+                    Some(_) => String::from("inside"),
+                },
             };
             let rows = vec![
                 Row::submenu(label).detail(picker_detail.clone()).description(picker_desc),
-                Row::action("Store the car you're driving")
+                Row::action("Store driven car")
                     .detail(store_detail.clone())
                     .description(store_desc),
-                Row::action("Forget this car")
+                Row::action("Forget car")
                     .detail(forget_detail)
                     .description(forget_desc),
-                Row::action("Swap this slot")
+                Row::action("Swap slot")
                     .detail(swap_detail)
                     .description(swap_desc),
-                Row::action("Set driveway here")
+                Row::action("Set driveway")
                     .detail(record_detail)
                     .description("Records your current position and heading as this safehouse's driveway, where its cars stand"),
             ];
-            Ok(Page::new(PAGE_DRIVEWAY, title, rows))
+            Ok(Page::new(PAGE_DRIVEWAY, "Driveway", rows))
         }
         Face::Garage => {
             let location = indoor::load(g);
-            let (title, record_detail) = match &location {
-                None => (
-                    String::from("Garage · no location recorded"),
-                    String::from("not set"),
-                ),
-                Some(loc) => (
-                    format!("Garage · interior {}", loc.interior),
-                    format!("interior {}", loc.interior),
-                ),
+            let record_detail = match &location {
+                None => String::from("not set"),
+                Some(loc) => format!("inside {}", loc.interior),
             };
             let rows = vec![
-                Row::submenu(label).detail(picker_detail.clone()).description(picker_desc),
-                Row::action("Store the car you're driving")
-                    .detail(store_detail.clone())
+                Row::submenu(label).detail(picker_detail).description(picker_desc),
+                Row::action("Store driven car")
+                    .detail(store_detail)
                     .description(store_desc),
-                Row::action("Forget this car")
+                Row::action("Forget car")
                     .detail(forget_detail)
                     .description(forget_desc),
-                Row::action("Swap this slot")
+                Row::action("Swap slot")
                     .detail(swap_detail)
                     .description(swap_desc),
-                Row::action("Set garage location here")
+                Row::action("Set garage here")
                     .detail(record_detail)
                     .description("Records your current indoor position and heading for the Garage face"),
             ];
-            Ok(Page::new(PAGE_GARAGE, title, rows))
+            Ok(Page::new(PAGE_GARAGE, "Garage", rows))
         }
     }
 }
@@ -234,7 +222,7 @@ fn pick_page(g: &Game<'_>, state: &Shared, swapping: bool) -> Page {
         };
         let slot_no = slot as usize + 1;
         let detail = if shown.is_some_and(|s| s.slot == slot) {
-            format!("slot {slot_no} · in the lot")
+            format!("slot {slot_no} · in lot")
         } else if slot == selected {
             format!("slot {slot_no} · selected")
         } else {
@@ -247,11 +235,11 @@ fn pick_page(g: &Game<'_>, state: &Shared, swapping: bool) -> Page {
             (true, Some(src)) => format!("Exchange this vehicle with slot {}", src as usize + 1),
             _ => String::from("Preview this saved vehicle in the lot"),
         };
-        rows.push(Row::action(car.name).detail(detail).description(description));
+        rows.push(Row::action(crate::menu_cell(&car.name)).detail(crate::menu_cell(&detail)).description(description));
     }
     if occupied.is_empty() {
         rows.push(
-            Row::action("No vehicles stored")
+            Row::action("Garage empty")
                 .detail(format!("0/{SLOTS} stored"))
                 .description("Store a vehicle to fill the first open slot. Capacity: 10 vehicles."),
         );
@@ -259,16 +247,16 @@ fn pick_page(g: &Game<'_>, state: &Shared, swapping: bool) -> Page {
     if swapping && source.is_some() {
         if let Some(slot) = slots::first_empty(g) {
             rows.push(
-                Row::action("Move this vehicle to the next open slot")
+                Row::action("Move to next slot")
                     .detail(format!("slot {}", slot as usize + 1))
                     .description("Moves the selected vehicle into the first open slot without showing empty slots"),
             );
         }
     }
     let title = if swapping {
-        format!("Swap vehicles · {}/{}", occupied.len(), SLOTS)
+        format!("Swap {}/{}", occupied.len(), SLOTS)
     } else {
-        format!("Stored vehicles · {}/{}", occupied.len(), SLOTS)
+        format!("Vehicles {}/{}", occupied.len(), SLOTS)
     };
     Page::new(PAGE_PICK, title, rows)
 }
