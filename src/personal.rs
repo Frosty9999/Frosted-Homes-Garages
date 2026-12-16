@@ -28,7 +28,7 @@ use viper::{Blip, Error, Flow, Game, Model, Result, ScriptHandle, Vec3};
 
 use crate::driveway;
 use crate::indoor;
-use crate::paint::{self, Paints};
+use crate::paint;
 use crate::slots;
 use crate::slots::{SlotCar, SLOTS};
 

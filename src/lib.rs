@@ -217,6 +217,7 @@ fn register(m: &mut Mod) {
     let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
 
     let s = state.clone();
+    let pg_start = pg.clone();
     m.on_start(move |g| {
         let added = import_file(g);
         let cfg = Config::load(g);
@@ -242,7 +243,7 @@ fn register(m: &mut Mod) {
         refresh_blips(g, &s);
 
         let s_tick = s.clone();
-        let pg_tick = pg.clone();
+        let pg_tick = pg_start.clone();
         g.every(30, move |g| {
             fast_tick(g, &s_tick);
             personal::tick(g, &pg_tick);
