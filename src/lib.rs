@@ -1589,7 +1589,9 @@ impl MenuHandler for SafeMenu {
                     }
                     C_WARDROBE => menu.push(self.wardrobe_page(g)),
                     C_HEAL => heal_and_refill(g)?,
-                    C_CLEAR_NPCS => clear_interior_npcs(g)?,
+                    C_CLEAR_NPCS => {
+                        clear_interior_npcs(g)?;
+                    }
                     C_WAYPOINT => {
                         g.set_waypoint(house.at)?;
                         g.notify(&format!("Waypoint set: {}", house.name))?;
