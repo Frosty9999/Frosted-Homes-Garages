@@ -7,6 +7,7 @@
 
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 use viper::{Error, Game, Model, Result};
 
@@ -38,6 +39,25 @@ pub fn load(g: &Game<'_>, slot: u8) -> Option<SlotCar> {
     }
     let value = g.store().get(&key(slot))?;
     decode(slot, &value)
+}
+
+/// The occupied slots in their fixed display order.
+pub fn occupied(g: &Game<'_>) -> Vec<u8> {
+    (0..SLOTS)
+        .filter_map(|slot| {
+            let slot = slot as u8;
+            load(g, slot).map(|_| slot)
+        })
+        .collect()
+}
+
+/// The lowest-numbered slot that can accept another car, or `None` when all 10 are occupied.
+pub fn first_empty(g: &Game<'_>) -> Option<u8> {
+    first_empty_from(|slot| load(g, slot).is_some())
+}
+
+fn first_empty_from(mut is_occupied: impl FnMut(u8) -> bool) -> Option<u8> {
+    (0..SLOTS as u8).find(|&slot| !is_occupied(slot))
 }
 
 /// Writes `car` into `slot` in this mod's store.
@@ -160,6 +180,13 @@ mod tests {
                 pearl: Some(0x56ef),
             },
         }
+    }
+
+    #[test]
+    fn first_empty_chooses_the_lowest_available_slot() {
+        assert_eq!(first_empty_from(|slot| slot < 3 || slot > 4), Some(3));
+        assert_eq!(first_empty_from(|_| false), Some(0));
+        assert_eq!(first_empty_from(|_| true), None);
     }
 
     #[test]

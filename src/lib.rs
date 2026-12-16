@@ -1,5 +1,5 @@
-//! Safehouses: use the story safehouses, motels, enterable houses, and Chapter 4 Hotel (Suite 701)
-//! as your own.
+//! Frosted Homes & Garages: claim story safehouses, motels, enterable houses, and Chapter 4 Hotel
+//! Suite 701 as your own.
 //!
 //! Features:
 //! - **Sprint Indoors** (ON by default): jog and sprint freely inside safehouses, hotels,
@@ -9,8 +9,9 @@
 //!   <-> Ground Floor Lobby) plus linkable on any built-in or custom safehouse!
 //! - **Sleep & Save**, **Wardrobe** (3 persistent outfit slots + live clothes editor), **Heal &
 //!   Ammo Refill**, **Clear Interior NPCs**, **Map Blips**, and **Driveway Vehicle Persistence**.
-//! - **Launcher Settings UI** (`viper_safehouses.ui.html`) synced with
-//!   `mods/viper-safehouses/settings.toml`.
+//! - **Launcher Settings UI** (`frosted_homes_garages.ui.html`) edits `[mod]` settings in
+//!   `mods/frosted_homes_garages.toml`; runtime-persisted settings and garage data stay under the
+//!   existing `mods/viper-safehouses/` package identity.
 //!
 //! Console commands: `safe_list`, `safe_sleep`, `safe_go name`, `safe_heal`, `safe_clear`,
 //! `safe_suite`, `safe_lobby`, `safe_warp`, `safe_sprint [on|off]`, `safe_diag`.
@@ -216,8 +217,8 @@ type Shared = Rc<RefCell<State>>;
 viper::register!(register);
 
 fn register(m: &mut Mod) {
-    m.author("VIper").description(
-        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, and a personal 10-slot VIper Garage (Driveway & Garage faces)",
+    m.author("Frosty9999").description(
+        "Frosted Homes & Garages: claim houses, hotels, motels, and apartments; sprint indoors; travel between rooms and homes; sleep, manage outfits, and store cars in a personal 10-slot Vehicle Garage",
     );
     let state: Shared = Rc::new(RefCell::new(State::default()));
     let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
@@ -320,8 +321,8 @@ fn register(m: &mut Mod) {
     // The standardized mod menu: the launcher assigns the player a free F5-F12 key for it.
     m.mod_menu(SafeMenu { state: state.clone(), pg: pg.clone() });
 
-    // Read-only lookup for other mods (e.g. VIper Garage's Driveway face): the nearest
-    // claimed safehouse to the player, as (name, position). It never changes any store key.
+    // Read-only lookup for other mods that use the driveway integration: the nearest claimed
+    // safehouse to the player, as (name, position). It never changes any store key.
     m.export(
         "nearest_claimed",
         "name and position of the nearest claimed safehouse to the player",
@@ -1182,8 +1183,8 @@ impl SafeMenu {
                 .detail(near.as_ref().map_or(String::new(), |h| h.name.clone()))
                 .description("Save/wear outfit slots or edit your current clothes"),
             Row::submenu("Vehicle Garage")
-                .detail(personal::detail(g, &self.pg))
-                .description("Your 10-slot garage: the selected car stands in the lot, the dropdown previews the rest"),
+                .detail(personal::detail(g))
+                .description("Your 10-slot garage: stores vehicles in the next open slot and lists stored cars only"),
             Row::submenu("Safehouses")
                 .detail(match claimed_count {
                     0 => format!("{} · none claimed", list.len()),
@@ -1221,7 +1222,7 @@ impl SafeMenu {
             Row::action("Log coordinates").description("Writes custom houses, beds and lobbies to viper.log"),
         ];
         self.state.borrow_mut().listed = list;
-        Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
+        Page::new(PAGE_MAIN, format!("Frosted Homes & Garages v{VERSION}"), rows)
     }
 
     fn safehouses_page(&self, g: &Game) -> Page {
@@ -1435,10 +1436,12 @@ impl MenuHandler for SafeMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
         self.state.borrow_mut().menu_open = true;
-        personal::opened(&self.pg);
-        // Standing at a recorded garage or driveway: the menu opens on the cars, not the top.
-        if let Some(page) = personal::open_here(g, &self.pg)? {
-            return Ok(page);
+        let opened_from_prompt = personal::opened(g, &self.pg);
+        // The bound menu key always starts at the main page; only the nearby garage prompt skips to the cars.
+        if opened_from_prompt {
+            if let Some(page) = personal::open_here(g, &self.pg)? {
+                return Ok(page);
+            }
         }
         Ok(self.main_page(g))
     }

@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.6.6
+
+- **Branding: Frosted Homes & Garages.** The release name, in-game menu, launcher settings page, and DLL/UI filenames now use the new project identity. VIper store ID `safehouses`, ABI 2, Cargo package/runtime identity `viper-safehouses`, save/settings keys, and upstream attribution remain unchanged so existing data and inter-mod calls continue to work.
+- **Release packaging:** every successful main-branch build publishes a distinct prerelease with the DLL, `viper-mod.toml`, launcher UI, install bundle, checksum file, and notes from this changelog section.
+- **DLL rename:** VIper's store updater replaces a renamed DLL for the same store ID. If you installed the old DLL manually, remove `viper_safehouses.dll` from your VIper `mods` folder before installing `frosted_homes_garages.dll` to prevent both copies loading.
+- **Store listing name:** changing this repository's metadata does not automatically rename an already-created marketplace listing; that listing is managed separately.
+- **Vehicle Garage storage:** new saves fill the lowest-numbered open slot instead of replacing an existing vehicle. The picker lists stored vehicles only, shows the used count out of 10, and refuses saves when the garage is full.
+- **Menu entry:** the assigned menu key always opens the main page; the nearby garage prompt opens the garage face directly.
+
+---
+
 ## v0.6.5
 
 - **Fix: driveway cars settle onto their wheels.** After a driveway car finishes spawning, Safehouses now uses the game's own vehicle-on-ground placement routine to account for model pivots that can clip into the surface when spawned at terrain height.
@@ -31,12 +42,12 @@
 
 ## v0.6.0
 
-- **Change: the VIper Garage is the garage** — the per-house 16-space garage is gone: its house page Garage section, the "Park this car here" row, the 16-space lot with its cars coming back on arrival, its store keys and its map blips. The personal garage is the only garage now: 10 spaces, and no others. Its Driveway face's lot is back on the 15 m ring (there is no other lot left to keep clear of), and the car it summons gets a blip that follows it on the map.
+- **Change: the personal 10-slot Vehicle Garage is now the only garage** — the per-house 16-space garage is gone: its house page Garage section, the "Park this car here" row, the 16-space lot with its cars coming back on arrival, its store keys and its map blips. The Vehicle Garage has 10 spaces, and no others. Its Driveway face's lot is back on the 15 m ring (there is no other lot left to keep clear of), and the car it summons gets a blip that follows it on the map.
 - **Fix: Store did nothing** — VIper won't show a text prompt while a mod's menu is open, so "Name this car" was refused before it appeared; the menu now closes first (the house Note prompt had the same bug). And the first car saved in an empty garage now stays displayed (only saved, not removed), so a car is always shown at the garage.
 
 ## v0.5.0
 
-- **New: VIper Garage (moved in from the separate VIper Garage mod)** — a personal 10-slot garage with one car shown at a time plus a 10-card dropdown to pick any other slot; all 10 slots are always listed, empty ones reading "Empty" and staying selectable. Cars stay as data in this mod's own store keys (`garage.slot.<0..9>`): model hash, the name you give it, primary/secondary paint and pearl colour; only a summoned car physically exists (Retrieve spawns it, Store asks for a name and removes the car, Forget deletes a slot's data, Swap exchanges two slots). The **Driveway face** puts the selected slot's car in one of 10 spaces at 24 m from the nearest claimed safehouse, clear of the per-house garage's 16-space ring; the **Garage face** puts it at an indoor spot recorded with *Set garage location here*. The per-house garages stay as they are, and the new keys never touch theirs.
+- **New: personal 10-slot Vehicle Garage** — one car is shown at a time, with a 10-card dropdown to pick any other slot; all 10 slots are always listed, empty ones reading "Empty" and staying selectable. Cars stay as data in this mod's own store keys (`garage.slot.<0..9>`): model hash, the name you give it, primary/secondary paint and pearl colour; only a summoned car physically exists (Retrieve spawns it, Store asks for a name and removes the car, Forget deletes a slot's data, Swap exchanges two slots). The **Driveway face** puts the selected slot's car in one of 10 spaces at 24 m from the nearest claimed safehouse, clear of the per-house garage's 16-space ring; the **Garage face** puts it at an indoor spot recorded with *Set garage location here*. The per-house garages stay as they are, and the new keys never touch theirs.
 
 ## v0.4.0
 

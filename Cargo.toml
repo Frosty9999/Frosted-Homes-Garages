@@ -1,7 +1,7 @@
 [package]
 name = "viper-safehouses"
-description = "Claim any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: sprint indoors, instant hotel lobby <-> room elevator-skip fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, and driveway cars."
-version = "0.6.5"
+description = "Frosted Homes & Garages for GTA VI: claim safehouses, sprint indoors, fast travel between rooms and homes, manage outfits, and summon cars from a personal 10-slot garage."
+version = "0.6.6"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
@@ -10,7 +10,7 @@ publish = false
 [workspace]
 
 [lib]
-name = "viper_safehouses"
+name = "frosted_homes_garages"
 crate-type = ["cdylib"]
 
 [dependencies]

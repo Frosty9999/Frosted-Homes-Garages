@@ -1,8 +1,8 @@
 //! Persistent configuration for Safehouses (`mods/viper-safehouses/settings.toml`).
 //!
-//! Reads from `g.settings()` (`[mod]` table, shared with `viper_safehouses.ui.html`) and falls
-//! back to legacy `g.store()` keys (`blips`, `hotel_prompts`) so existing v0.2.x saves carry over
-//! seamlessly without losing preferences.
+//! Reads from `g.settings()` (`[mod]` values from the launcher config and saved settings under
+//! `mods/viper-safehouses/`) and falls back to legacy `g.store()` keys (`blips`,
+//! `hotel_prompts`) so existing v0.2.x saves carry over seamlessly without losing preferences.
 
 use viper::{Game, Result};
 

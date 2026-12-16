@@ -1,10 +1,6 @@
-# Publishes the DLL as a release asset, so a build can be downloaded even when the account's
-# Actions artifact storage is full (release assets are not part of that quota).
-#
-# This file is OURS, not part of the VIper template: a release pulled back into
-# viper-mods/mod-<id> must drop it, since the marketplace requires .github/ to match the template
-# byte for byte. It does not replace build.yml, which stays the mod CI's own build.
-name: Build release asset
+# Builds and publishes a separate downloadable prerelease for every successful main build.
+# This fork-local workflow is not part of the VIper template; keep build.yml unchanged.
+name: Build and publish release
 
 on:
   push:
@@ -33,34 +29,83 @@ jobs:
       - name: Build
         run: cargo build --release --locked
 
-      - name: Package
+      - name: Package release assets
         id: package
         run: |
           set -euo pipefail
+          version=$(sed -n 's/^[[:space:]]*version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
           dll=$(sed -n 's/^[[:space:]]*dll[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' viper-mod.toml | head -1)
-          test -n "$dll" || { echo "::error::viper-mod.toml names no dll"; exit 1; }
+          ui=$(sed -n 's/^[[:space:]]*ui[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' viper-mod.toml | head -1)
+          test -n "$version" || { echo "::error::Cargo.toml names no version"; exit 1; }
+          test -n "$dll" || { echo "::error::viper-mod.toml names no DLL"; exit 1; }
+          test -n "$ui" || { echo "::error::viper-mod.toml names no UI"; exit 1; }
           src="target/x86_64-pc-windows-msvc/release/$dll"
           test -f "$src" || { echo "::error::cargo did not build $src"; exit 1; }
-          mkdir -p dist
-          cp "$src" "dist/$dll"
-          sum=$(sha256sum "dist/$dll" | cut -d' ' -f1)
-          printf '%s  %s\n' "$sum" "$dll" > "dist/$dll.sha256"
-          echo "dll=$dll" >> "$GITHUB_OUTPUT"
-          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
-          echo "Built $dll ($(stat -c %s "dist/$dll") bytes), sha256 $sum" >> "$GITHUB_STEP_SUMMARY"
+          test -f "$ui" || { echo "::error::missing launcher UI $ui"; exit 1; }
 
-      - name: Publish to the "build" release
+          mkdir -p dist/Frosted-Homes-Garages/mods
+          cp "$src" "dist/$dll"
+          cp viper-mod.toml dist/viper-mod.toml
+          cp "$ui" "dist/$ui"
+          cp "dist/$dll" "dist/Frosted-Homes-Garages/mods/$dll"
+          cp "$ui" "dist/Frosted-Homes-Garages/mods/$ui"
+          cp viper-mod.toml dist/Frosted-Homes-Garages/viper-mod.toml
+          cat > dist/Frosted-Homes-Garages/INSTALL.txt <<'EOF'
+          Frosted Homes & Garages — VIper mod
+
+          Manual install: copy the two files in the mods/ folder into your VIper mods folder
+          (usually %LOCALAPPDATA%\\VIper\\mods; portable installs use their own mods folder).
+          Keep the DLL and matching .ui.html together. viper-mod.toml is release metadata, not a
+          file to place in mods/.
+
+          This fork retains VIper store ID safehouses and the viper-safehouses runtime identity.
+          If upgrading a manual install, remove viper_safehouses.dll first to avoid loading both
+          the old and renamed DLL. The VIper Store updater handles the filename transition for a
+          store-installed copy.
+          EOF
+
+          zip="Frosted-Homes-Garages-v${version}.zip"
+          (cd dist && zip -qr "$zip" Frosted-Homes-Garages)
+          (cd dist && sha256sum "$dll" viper-mod.toml "$ui" "$zip" > SHA256SUMS)
+
+          awk -v heading="## v${version}" '
+            $0 == heading { found = 1; next }
+            found && /^## / { exit }
+            found { print }
+            END { if (!found) exit 1 }
+          ' CHANGELOG.md > dist/changelog-section.md
+          test -s dist/changelog-section.md || { echo "::error::CHANGELOG.md has no notes for v$version"; exit 1; }
+          {
+            printf '## Frosted Homes & Garages v%s\n\n' "$version"
+            cat dist/changelog-section.md
+            printf '\n---\n\nBuild commit: `%s`\n\nDownload the ZIP for the install bundle, or use the individual DLL, metadata, UI, and checksum assets.\n' "$GITHUB_SHA"
+          } > dist/release-notes.md
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "dll=$dll" >> "$GITHUB_OUTPUT"
+          echo "ui=$ui" >> "$GITHUB_OUTPUT"
+          echo "zip=$zip" >> "$GITHUB_OUTPUT"
+          echo "Built $dll and packaged $ui, viper-mod.toml, install ZIP, and SHA256SUMS." >> "$GITHUB_STEP_SUMMARY"
+          cat dist/changelog-section.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish unique prerelease
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.package.outputs.version }}
           DLL: ${{ steps.package.outputs.dll }}
-          SHA: ${{ steps.package.outputs.sha256 }}
+          UI: ${{ steps.package.outputs.ui }}
+          ZIP: ${{ steps.package.outputs.zip }}
         run: |
           set -euo pipefail
-          if ! gh release view build >/dev/null 2>&1; then
-            gh release create build --prerelease --title "Latest build" \
-              --notes "Built from \`${GITHUB_SHA}\` on every push to main. Release assets are used because the account's Actions artifact storage is full."
-          fi
-          gh release upload build "dist/$DLL" "dist/$DLL.sha256" --clobber
-          gh release edit build --notes "Built from \`${GITHUB_SHA}\` on every push to main.
-
-          $DLL — sha256 \`$SHA\`"
+          tag="build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+          title="Frosted Homes & Garages v${VERSION} build ${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}"
+          gh release create "$tag" \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "$title" \
+            --notes-file dist/release-notes.md \
+            "dist/$DLL" \
+            dist/viper-mod.toml \
+            "dist/$UI" \
+            "dist/$ZIP" \
+            dist/SHA256SUMS

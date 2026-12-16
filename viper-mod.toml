@@ -1,9 +1,9 @@
 # What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
 id = "safehouses"
-dll = "viper_safehouses.dll"
-name = "Safehouses"
-description = "Claim any house, motel, or interior as a persistent safehouse: map blips that say what each place is, notes and icons, per-house safe zone, Travel page between claimed houses, a personal 10-slot Vehicle Garage with Driveway and Garage faces (one car in the lot, the 10-card dropdown previews the rest, a prompt at the lot), Sprint Indoors (bypass forced slow-walk inside safehouses, hotels, and interiors), Instant Hotel Lobby <-> Room Elevator-Skip Fast Travel (for Ch.4 Hotel Suite 701 plus any custom linked lobby entrance), Sleep & Autosave, Wardrobe (3 outfit slots + clothing editor with real item names), Heal & Ammo Refill, Interior NPC Clearing, and a Launcher Settings UI."
+dll = "frosted_homes_garages.dll"
+name = "Frosted Homes & Garages"
+description = "Claim houses, hotels, motels, and apartments as safehouses. Sprint indoors; travel between rooms and claimed homes; sleep, heal, and manage outfits; set house notes, icons, and safe zones; and use a personal 10-slot Vehicle Garage with driveway and indoor parking plus readable map blips."
 license = "GPL-3.0-or-later"
 upstream = "https://github.com/viper-mods/mod-safehouses"
 abi = 2
-ui = "viper_safehouses.ui.html"
+ui = "frosted_homes_garages.ui.html"

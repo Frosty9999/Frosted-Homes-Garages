@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Safehouses — Settings</title>
+<title>Frosted Homes &amp; Garages — Settings</title>
 <style>
   :root {
     --bg: transparent;
@@ -158,8 +158,8 @@
 <body>
 <div class="wrap">
   <div class="hdr">
-    <h1>Safehouses</h1>
-    <span class="sub">mods/viper-safehouses/settings.toml</span>
+    <h1>Frosted Homes &amp; Garages</h1>
+    <span class="sub">mods/frosted_homes_garages.toml</span>
   </div>
 
   <div class="card">
@@ -220,7 +220,7 @@
   </div>
 
   <div class="tip">
-    <strong>Tips:</strong> Open the <strong>Safehouses</strong> menu in-game (default <strong>F9</strong> or controller chord) for Sleep &amp; Save, Wardrobe, Heal &amp; Refill,
+    <strong>Tips:</strong> Open the <strong>Frosted Homes &amp; Garages</strong> menu in-game (default <strong>F9</strong> or controller chord) for Sleep &amp; Save, Wardrobe, Heal &amp; Refill,
     <strong>Instant Lobby &lt;-&gt; Room Warp</strong>, and <strong>Hotel &amp; Lobby Fast Travel</strong>. You can also bind <em>hotel_lobby_room_warp</em> or
     <em>toggle_sprint_indoors</em> in VIper's <strong>Key Bindings</strong>.
   </div>
@@ -287,7 +287,7 @@
     try {
       await window.viperMod.saveParsed(next);
       baseParsed = next;
-      setStatus("Saved to settings.toml", true);
+      setStatus("Saved to mod config", true);
     } catch (err) {
       setStatus("Save failed: " + (err && err.message ? err.message : String(err)), false);
     }
