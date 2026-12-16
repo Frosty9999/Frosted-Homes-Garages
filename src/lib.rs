@@ -254,7 +254,8 @@ fn register(m: &mut Mod) {
         g.every(30, move |g| {
             fast_tick(g, &s_tick);
             personal::tick(g, &pg_tick);
-            personal::prompt(g, &pg_tick);
+            let menu_open = s_tick.borrow().menu_open;
+            personal::prompt(g, &pg_tick, menu_open);
             Ok(Flow::Continue)
         });
 
@@ -1435,6 +1436,7 @@ fn clothes_rows(pieces: &[clothing::Piece]) -> Vec<Option<clothing::Piece>> {
 impl MenuHandler for SafeMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
+        g.withdraw_prompt(personal::PROMPT_GARAGE);
         self.state.borrow_mut().menu_open = true;
         let opened_from_prompt = personal::opened(g, &self.pg);
         // The bound menu key always starts at the main page; only the nearby garage prompt skips to the cars.

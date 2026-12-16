@@ -8,8 +8,9 @@
 //! stored vehicles; selecting one replaces the car in the lot. New vehicles fill the lowest-numbered
 //! open slot, up to the 10-car capacity.
 //!
-//! The shown car stays out while the player is within [`LEAVE_RADIUS`] of the face; leaving the
-//! area puts it back into the garage. Opening the menu never removes it.
+//! A parked preview returns to the garage when the player leaves [`LEAVE_RADIUS`]. If the player
+//! drives the shown car out past that radius, its saved slot is cleared and the live vehicle is
+//! released as their car. Opening the menu never removes it.
 //!
 //! - **Driveway face** ([`crate::driveway`]): one spot at the nearest claimed safehouse's recorded
 //!   driveway, from this mod's own house list. Every slot stands in that same spot, so switching
@@ -70,6 +71,15 @@ struct Shown {
     face: Face,
     handle: ScriptHandle,
     blip: Option<Blip>,
+    driven: bool,
+}
+
+/// A car driven out of the lot is no longer a stored slot, but keep its blip until the live entity
+/// disappears so it can still be found on the map and cleaned up on unload.
+#[derive(Clone, Copy)]
+struct Released {
+    handle: ScriptHandle,
+    blip: Option<Blip>,
 }
 
 pub struct State {
@@ -84,10 +94,11 @@ pub struct State {
     /// The slot being spawned while its model streams in, and when that started.
     pending: Option<u8>,
     pending_at: u64,
-    /// Cars the game is still removing: parked out of the way and no longer tracked, with when
-    /// they were sent away. A spawn waits for these to be gone so the new car isn't shoved aside
-    /// by the old one, which is what put two cars side by side.
+    /// Vehicles awaiting asynchronous deletion after a slot switch or store, with when removal
+    /// started. A replacement does not spawn until the old entity is gone.
     clearing: Vec<(ScriptHandle, u64)>,
+    /// Vehicles driven out of the lot: no longer in a stored slot, but still live in the world.
+    released: Vec<Released>,
 }
 
 impl Default for State {
@@ -101,6 +112,7 @@ impl Default for State {
             pending: None,
             pending_at: 0,
             clearing: Vec::new(),
+            released: Vec::new(),
         }
     }
 }
@@ -482,10 +494,9 @@ fn sync(g: &Game<'_>, state: &Shared) -> Result<()> {
 
 /// Removes the shown car from the world and stops tracking it.
 ///
-/// The game removes a vehicle a frame or two after being asked, so the car is first moved far out
-/// of the way: a car still standing at the spot would collide with the one replacing it and shove
-/// it aside, which is what left two cars side by side. The handle is remembered until the game is
-/// done with it, so the next spawn can wait for the spot to be clear.
+/// Leave it where the player parked it; moving it to a fixed world position can make it appear on
+/// top of the replacement. Track the handle until the game has actually deleted it before spawning
+/// another car.
 fn put_away(g: &Game<'_>, state: &Shared) -> Result<()> {
     let Some(shown) = state.borrow().shown else {
         return Ok(());
@@ -499,10 +510,6 @@ fn put_away(g: &Game<'_>, state: &Shared) -> Result<()> {
         let _ = g.remove_blip(blip);
     }
     state.borrow_mut().shown = None;
-    // Out of the world before it is asked to go, so it can't be in the way meanwhile.
-    if let Ok(entity) = g.entity_from_handle(shown.handle) {
-        let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
-    }
     if delete_vehicle(g, shown.handle).is_err() {
         viper::log!("garage: the game would not remove the car leaving the lot");
     }
@@ -510,22 +517,35 @@ fn put_away(g: &Game<'_>, state: &Shared) -> Result<()> {
     Ok(())
 }
 
-/// How far below the map a car being removed is parked, out of the way of anything.
+/// Registers a driven-away car as no longer stored, while leaving the live vehicle in the world.
+fn release_driven(g: &Game<'_>, state: &Shared, shown: Shown) -> Result<()> {
+    if !state.borrow().shown.is_some_and(|current| current.handle == shown.handle) {
+        return Ok(());
+    }
+    slots::forget(g, shown.slot)?;
+    let next = slots::occupied(g).first().copied().unwrap_or(0);
+    {
+        let mut st = state.borrow_mut();
+        if st.shown.is_some_and(|current| current.handle == shown.handle) {
+            st.shown = None;
+            st.selected = next;
+            st.released.push(Released { handle: shown.handle, blip: shown.blip });
+        }
+    }
+    g.notify("Vehicle driven out of the garage; its saved slot is now empty")
+}
+
+/// How far below the map a vehicle is moved during unload cleanup.
 const GONE_Z: f32 = -1000.0;
 
-/// How long to wait for the game to finish removing a car before spawning the next one anyway.
-const CLEAR_WAIT_MS: u64 = 1500;
+/// How long to wait for the game to remove a vehicle before cancelling the replacement spawn.
+const CLEAR_WAIT_MS: u64 = 5000;
 
-/// Whether cars sent away are all gone; anything the game has dropped is forgotten, and one the
-/// game keeps for too long is given up on so a spawn is never blocked forever.
+/// Whether every vehicle sent away has actually been deleted.
 fn spot_is_clear(g: &Game<'_>, state: &Shared) -> bool {
-    let now = g.now_ms();
     let mut st = state.borrow_mut();
-    st.clearing.retain(|&(handle, at)| {
-        let waited = now.saturating_sub(at);
-        // Still there and not yet given up on: wait.
-        g.entity_from_handle(handle).is_ok() && waited < CLEAR_WAIT_MS
-    });
+    st.clearing
+        .retain(|&(handle, _)| g.entity_from_handle(handle).is_ok());
     st.clearing.is_empty()
 }
 
@@ -558,6 +578,19 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
     // The car leaving the lot may still be there for a frame: spawning now would put the two
     // together and physics would shove the new one aside. Wait for the spot, then go ahead.
     if !spot_is_clear(g, state) {
+        let now = g.now_ms();
+        let blocked_since = state
+            .borrow()
+            .clearing
+            .iter()
+            .map(|&(_, at)| at)
+            .min()
+            .unwrap_or(now);
+        if now.saturating_sub(blocked_since) >= CLEAR_WAIT_MS {
+            state.borrow_mut().pending = None;
+            let _ = g.notify("The previous vehicle is still present; no replacement was spawned.");
+            return Err(Error::Refused("the previous vehicle is still being removed"));
+        }
         let shared = Rc::clone(state);
         g.after(120, move |g| {
             // A failure here is retried by the caller's own guard, not reported twice.
@@ -641,7 +674,7 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
     {
         let mut st = state.borrow_mut();
         st.pending = None;
-        st.shown = Some(Shown { slot, face, handle, blip });
+        st.shown = Some(Shown { slot, face, handle, blip, driven: false });
     }
     let paints = car.paints;
     g.after(600, move |g| {
@@ -675,19 +708,26 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
     Ok(())
 }
 
-/// Keeps the lot honest: a car the game removed stops being tracked, a car still waiting to be
-/// removed is kept out of the way, and leaving the area puts the shown car back into the garage
-/// (unless the player is driving it, which makes it their car).
+/// Keeps the lot honest: a parked preview is put away when the player leaves, while a car they
+/// drive beyond the lot is removed from its saved slot and released as their vehicle.
 pub fn tick(g: &Game<'_>, state: &Shared) {
-    // Cars sent away but not gone yet: keep asking, and keep them below the map so they can't be
-    // in the lot or in the shot with the car replacing them.
+    // Retry deletion while an old vehicle is pending. Leave it where the player parked it, and
+    // don't spawn its replacement until the entity is actually gone.
     let clearing: Vec<ScriptHandle> = state.borrow().clearing.iter().map(|&(h, _)| h).collect();
     for handle in clearing {
-        if let Ok(entity) = g.entity_from_handle(handle) {
-            let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
-            let _ = delete_vehicle(g, handle);
-        }
+        let _ = delete_vehicle(g, handle);
     }
+    // Keep released cars' map markers current, then remove their markers once the cars disappear.
+    state.borrow_mut().released.retain(|car| {
+        if g.entity_from_handle(car.handle).is_err() {
+            if let Some(blip) = car.blip {
+                let _ = g.remove_blip(blip);
+            }
+            false
+        } else {
+            true
+        }
+    });
     let Some(shown) = state.borrow().shown else {
         return;
     };
@@ -698,28 +738,52 @@ pub fn tick(g: &Game<'_>, state: &Shared) {
         state.borrow_mut().shown = None;
         return;
     }
-    if player_driving(g, shown.handle) {
-        return;
+    let driving = player_driving(g, shown.handle);
+    let driven = shown.driven || driving;
+    if driving && !shown.driven {
+        if let Some(current) = state.borrow_mut().shown.as_mut() {
+            if current.handle == shown.handle {
+                current.driven = true;
+            }
+        }
     }
-    let Some(anchor) = face_anchor(g, shown.face) else {
-        let _ = put_away(g, state);
-        return;
-    };
-    let near = g
-        .player()
-        .ok()
-        .and_then(|p| p.position().ok())
-        .map_or(true, |at| at.distance(anchor) <= LEAVE_RADIUS);
-    if !near {
-        if let Err(e) = put_away(g, state) {
+    let shown = Shown { driven, ..shown };
+    let anchor = face_anchor(g, shown.face);
+    let player_near = anchor.is_some_and(|anchor| {
+        g.player()
+            .ok()
+            .and_then(|p| p.position().ok())
+            .map_or(true, |at| at.distance(anchor) <= LEAVE_RADIUS)
+    });
+    let vehicle_near = anchor.is_some_and(|anchor| {
+        g.entity_from_handle(shown.handle)
+            .ok()
+            .and_then(|entity| entity.position().ok())
+            .map_or(true, |at| at.distance(anchor) <= LEAVE_RADIUS)
+    });
+    if driven && !vehicle_near {
+        if let Err(e) = release_driven(g, state, shown) {
+            viper::log!("garage: registering the driven-away car failed: {e:?}");
+        }
+    } else if !player_near {
+        if driving {
+            if let Err(e) = release_driven(g, state, shown) {
+                viper::log!("garage: registering the driven-away car failed: {e:?}");
+            }
+        } else if let Err(e) = put_away(g, state) {
             viper::log!("garage: putting the shown car away failed: {e:?}");
         }
     }
 }
 
 /// Offers the garage prompt while the player stands at the lot, so the garage can be opened there
-/// instead of through the main menu.
-pub fn prompt(g: &Game<'_>, state: &Shared) {
+/// instead of through the main menu. The prompt is hidden while this mod's menu is open so it
+/// cannot be drawn over the garage picker.
+pub fn prompt(g: &Game<'_>, state: &Shared, menu_open: bool) {
+    if menu_open {
+        g.withdraw_prompt(PROMPT_GARAGE);
+        return;
+    }
     let Some(face) = face_at(g) else {
         g.withdraw_prompt(PROMPT_GARAGE);
         return;
@@ -895,10 +959,7 @@ fn store(g: &Game<'_>, state: &Shared) -> Result<()> {
             if player_driving(g, handle) {
                 return Ok(Flow::Continue);
             }
-            // They stepped out: the car they drove goes away and its saved copy takes the spot.
-            if let Ok(entity) = g.entity_from_handle(handle) {
-                let _ = entity.set_position(Vec3::new(0.0, 0.0, GONE_Z));
-            }
+            // They stepped out: remove the driven entity before its saved copy takes the spot.
             if delete_vehicle(g, handle).is_err() {
                 viper::log!("garage: the game would not remove the stored car");
             }
@@ -922,6 +983,15 @@ pub fn cleanup(g: &Game<'_>, state: &Shared) {
     state.borrow_mut().pending_at = 0;
     state.borrow_mut().swapping = None;
     state.borrow_mut().clearing.clear();
+    let released = {
+        let mut st = state.borrow_mut();
+        core::mem::take(&mut st.released)
+    };
+    for car in released {
+        if let Some(blip) = car.blip {
+            let _ = g.remove_blip(blip);
+        }
+    }
     let shown = state.borrow_mut().shown.take();
     if let Some(s) = shown {
         if let Some(blip) = s.blip {
