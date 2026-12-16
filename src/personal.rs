@@ -681,17 +681,17 @@ pub fn prompt_action(g: &Game<'_>, state: &Shared) -> Result<()> {
 }
 
 /// Records the player's current position and heading as the nearest claimed safehouse's driveway,
-/// for the Driveway face. The first car's space is exactly where the player stands.
+/// for the Driveway face: the one spot every slot stands in is exactly where they stand.
 fn record_driveway(g: &Game<'_>, state: &Shared) -> Result<()> {
     let Some(safe) = driveway::claimed(g) else {
         return Err(Error::Refused("no claimed safehouse to record a driveway for"));
     };
     let spot = driveway::spot_here(g, &safe.id)?;
-    // The car in the lot was placed at the old driveway, or has none: put it away and re-place it.
+    // The car in the lot stands at the old driveway, or has none: put it away and place it again.
     let _ = put_away(g, state);
     sync(g, state)?;
     g.notify(&format!(
-        "{}: driveway recorded ({:.1}, {:.1}, {:.1})",
+        "{}: driveway recorded at {:.2}, {:.2}, {:.2}",
         safe.name, spot.at.x, spot.at.y, spot.at.z
     ))?;
     Ok(())
