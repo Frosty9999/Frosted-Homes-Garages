@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.1
+
+- **Change: the garage is now the "Vehicle Garage", under Wardrobe / Outfit.** Same personal 10-slot garage, renamed and moved up the main page.
+- **Fix: the shown car no longer vanishes.** The lot used to delete and respawn on every menu open, so bringing another vehicle nearby and opening the menu made the displayed car disappear. The lot now tracks the car it actually displays and is only re-synced when the slot or face changes; the car stays out until you are 150 m from the face, and opening the menu never removes it.
+- **Fix: switching slots shows the right car.** Storing a second car overwrote the tracking of the first, orphaning it in the world, so swapping back to slot 1 showed the wrong car. Every change to the lot (preview, retrieve, store, forget, swap) now puts the old car away before the new one appears.
+- **The 10-card dropdown is a preview selector:** picking a slot swaps the car in the lot for that slot's car, the way a showroom works.
+- **New: a garage prompt at the lot.** Standing at the Driveway or Garage face offers *Garage: <car>* (D-pad Down, key `G`), which puts the selected car out without opening the menu. If the shown car is gone or the game removed it, the garage stops tracking it; leaving the area puts it back in the garage unless you are driving it.
+- **Store is clearer:** it saves the car you are driving into the selected slot, which replaces that slot's car in the lot; the stored car comes back into the lot once you step out.
+
 ## v0.6.0
 
 - **Change: the VIper Garage is the garage** — the per-house 16-space garage is gone: its house page Garage section, the "Park this car here" row, the 16-space lot with its cars coming back on arrival, its store keys and its map blips. The personal garage is the only garage now: 10 spaces, and no others. Its Driveway face's lot is back on the 15 m ring (there is no other lot left to keep clear of), and the car it summons gets a blip that follows it on the map.
