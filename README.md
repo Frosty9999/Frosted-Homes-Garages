@@ -2,7 +2,7 @@
 
 Claim any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own. Explore with **Sprint Indoors**, use **Instant Hotel Lobby <-> Room Fast Travel** and travel between claimed homes, then settle in with Sleep & Save, Wardrobe, Heal & Refill, NPC clearing, readable map blips, per-house notes and safe zones, and a personal 10-slot **Vehicle Garage** with Driveway and indoor Garage faces.
 
-A [VIper](https://github.com/viper-community/viper) mod for GTA VI. This fork keeps the VIper store ID `safehouses`, ABI 2, Cargo package/runtime identity `viper-safehouses`, existing data keys, and the upstream export contract so players' settings, garage data, and dependent mods remain compatible.
+A [VIper](https://github.com/viper-community/viper) mod for GTA VI with its own store ID, `frosted-homes-garages`, and its own DLL filename. ABI 2, Cargo/runtime identity `viper-safehouses`, existing data keys, and the upstream export contract are retained so players' settings, garage data, and dependent mods remain compatible. This is a separate listing/update identity, but it is a replacement for upstream Safehouses, not a side-by-side install.
 
 This GPL-3.0-or-later project is a fork and rebrand of
 [viper-mods/mod-safehouses](https://github.com/viper-mods/mod-safehouses), not a clean-room rewrite.
@@ -48,10 +48,11 @@ SHA-256 checksums. These fork releases are downloadable builds; they do not auto
 or rename the existing VIper marketplace listing. See
 [VIper's mod repository guide](https://github.com/viper-community/viper/blob/main/docs/mod-repos.md).
 
-For a manual install, copy the DLL and its matching `.ui.html` into VIper's `mods` folder. When
-upgrading manually from the old name, first remove `viper_safehouses.dll` to avoid loading both
-copies. VIper's store updater tracks the unchanged `safehouses` ID and removes the old DLL filename
-when updating a store-installed copy.
+For a manual install, copy the DLL and its matching `.ui.html` into VIper's `mods` folder. This
+fork now has the independent store ID `frosted-homes-garages`; it is not updated through the
+upstream `safehouses` listing. If replacing an upstream Safehouses install, remove
+`viper_safehouses.dll` from the VIper `mods` folder first to avoid loading both copies. Keep
+`mods/viper-safehouses/` intact: it contains the existing saves and settings.
 
 `.github/workflows/build.yml` and `CODEOWNERS` come from the VIper template and must remain
 byte-for-byte unchanged. `build-release.yml` is this fork's release workflow. The metadata `name`

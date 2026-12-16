@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.8
+
+- **Identity: Frosted Homes & Garages now has its own VIper store ID** (`frosted-homes-garages`) instead of sharing Safehouses' `safehouses` listing. Its DLL is already separately named. The Cargo/runtime identity remains `viper-safehouses` to preserve existing save data and the `nearest_claimed` export used by companion mods; do not install the upstream Safehouses DLL alongside this fork.
+
 ## v0.6.7
 
 - **Change: split the menus by context.** The assigned menu key opens the management page. Within 30 m of a claimed safehouse, the shared E / D-pad Right prompt opens a distinct Current Safehouse menu, with Vehicle Garage first, followed by rest, wardrobe, healing, interior, travel, and per-house controls. Local features are no longer top-level on the management page. Outside that radius, the same prompt offers lobby fast travel when enabled; using one prompt action prevents competing menus or duplicate E actions.
