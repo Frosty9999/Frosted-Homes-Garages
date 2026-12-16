@@ -2,7 +2,7 @@
 
 Claim any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own. Explore with **Sprint Indoors**, use **Instant Hotel Lobby <-> Room Fast Travel** and travel between claimed homes, then settle in with Sleep & Save, Wardrobe, Heal & Refill, NPC clearing, readable map blips, per-house notes and safe zones, and a personal 10-slot **Vehicle Garage** with Driveway and indoor Garage faces.
 
-A [VIper](https://github.com/viper-community/viper) mod for GTA VI with its own store ID, `frosted-homes-garages`, and its own DLL filename. ABI 2, Cargo/runtime identity `viper-safehouses`, existing data keys, and the upstream export contract are retained so players' settings, garage data, and dependent mods remain compatible. This is a separate listing/update identity, but it is a replacement for upstream Safehouses, not a side-by-side install.
+A [VIper](https://github.com/viper-community/viper) mod for GTA VI with its own store ID (`frosted-homes-garages`), runtime package (`viper-frosted-homes-garages`), and DLL (`viper_frosted_homes_garages.dll`). ABI 2 and the `nearest_claimed` export name are retained under the new runtime namespace. Data keys are unchanged; to migrate existing saves, copy the contents of `mods/viper-safehouses/` into `mods/viper-frosted-homes-garages/` before launching.
 
 This GPL-3.0-or-later project is a fork and rebrand of
 [viper-mods/mod-safehouses](https://github.com/viper-mods/mod-safehouses), not a clean-room rewrite.
@@ -37,22 +37,27 @@ cargo test --lib --target aarch64-apple-darwin
 cargo build --release --locked
 ```
 
-The DLL is `target/x86_64-pc-windows-msvc/release/frosted_homes_garages.dll`.
+The DLL is `target/x86_64-pc-windows-msvc/release/viper_frosted_homes_garages.dll`.
 
 ## Releasing
 
 Bump `version` in `Cargo.toml`, add a matching `## v<version>` section to `CHANGELOG.md`, and
 update `Cargo.lock`. Each successful build on `main` creates a uniquely tagged GitHub prerelease
 with notes from that changelog section and the DLL, `viper-mod.toml`, launcher UI, install ZIP, and
-SHA-256 checksums. These fork releases are downloadable builds; they do not automatically publish
-or rename the existing VIper marketplace listing. See
-[VIper's mod repository guide](https://github.com/viper-community/viper/blob/main/docs/mod-repos.md).
+SHA-256 checksums. GitHub prereleases do not automatically register a mod in the VIper installer.
+The catalog currently lists upstream Safehouses under `safehouses`; this mod's new ID must be
+approved through VIper's [mod upload flow](https://viper-mods.com/upload) before it appears as a
+separate installer entry. Marketplace auto-publishing also requires the official template workflow
+and `CODEOWNERS` unchanged; see
+[VIper's mod repository guide](https://github.com/viper-community/viper/blob/v0.3.12/docs/mod-repos.md).
 
-For a manual install, copy the DLL and its matching `.ui.html` into VIper's `mods` folder. This
-fork now has the independent store ID `frosted-homes-garages`; it is not updated through the
-upstream `safehouses` listing. If replacing an upstream Safehouses install, remove
-`viper_safehouses.dll` from the VIper `mods` folder first to avoid loading both copies. Keep
-`mods/viper-safehouses/` intact: it contains the existing saves and settings.
+For a manual install, copy the DLL and its matching `.ui.html` into VIper's `mods` folder. Remove
+older `frosted_homes_garages.dll` or `viper_safehouses.dll` copies first to avoid duplicate versions.
+To migrate an existing install, copy the contents of `mods/viper-safehouses/` into
+`mods/viper-frosted-homes-garages/`, and copy the old launcher TOML (`mods/frosted_homes_garages.toml`
+from the fork or `mods/viper_safehouses.toml` from upstream) to
+`mods/viper_frosted_homes_garages.toml` if present. Keep the old files as backups until the new
+install has loaded your houses and settings.
 
 `.github/workflows/build.yml` and `CODEOWNERS` come from the VIper template and must remain
 byte-for-byte unchanged. `build-release.yml` is this fork's release workflow. The metadata `name`

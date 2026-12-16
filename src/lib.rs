@@ -9,9 +9,9 @@
 //!   <-> Ground Floor Lobby) plus linkable on any built-in or custom safehouse!
 //! - **Sleep & Save**, **Wardrobe** (3 persistent outfit slots + live clothes editor), **Heal &
 //!   Ammo Refill**, **Clear Interior NPCs**, **Map Blips**, and **Driveway Vehicle Persistence**.
-//! - **Launcher Settings UI** (`frosted_homes_garages.ui.html`) edits `[mod]` settings in
-//!   `mods/frosted_homes_garages.toml`; runtime-persisted settings and garage data stay under the
-//!   existing `mods/viper-safehouses/` package identity.
+//! - **Launcher Settings UI** (`viper_frosted_homes_garages.ui.html`) edits `[mod]` settings in
+//!   `mods/viper_frosted_homes_garages.toml`; runtime-persisted settings and garage data stay under the
+//!   `mods/viper-frosted-homes-garages/` package identity.
 //!
 //! Console commands: `safe_list`, `safe_sleep`, `safe_go name`, `safe_heal`, `safe_clear`,
 //! `safe_suite`, `safe_lobby`, `safe_warp`, `safe_sprint [on|off]`, `safe_diag`.

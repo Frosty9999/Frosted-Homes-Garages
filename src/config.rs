@@ -1,8 +1,8 @@
-//! Persistent configuration for Safehouses (`mods/viper-safehouses/settings.toml`).
+//! Persistent configuration for Safehouses (`mods/viper-frosted-homes-garages/settings.toml`).
 //!
 //! Reads from `g.settings()` (`[mod]` values from the launcher config and saved settings under
-//! `mods/viper-safehouses/`) and falls back to legacy `g.store()` keys (`blips`,
-//! `hotel_prompts`) so existing v0.2.x saves carry over seamlessly without losing preferences.
+//! `mods/viper-frosted-homes-garages/`) and falls back to legacy `g.store()` keys (`blips`,
+//! `hotel_prompts`) so existing v0.2.x preference keys still work after the old package data folder is copied here.
 
 use viper::{Game, Result};
 

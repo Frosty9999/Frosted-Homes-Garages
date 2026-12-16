@@ -1,7 +1,7 @@
 //! The 10 fixed personal garage slots, kept as data in this mod's own store.
 //!
 //! Each occupied slot lives under its own key `garage.slot.<0..9>` in this mod's store
-//! (`mods/viper-safehouses/store.txt`). The line `v1 <model hex> <primary|-> <secondary|->
+//! (`mods/viper-frosted-homes-garages/store.txt`). The line `v1 <model hex> <primary|-> <secondary|->
 //! <pearl|-> <name>` keeps the model hash (u64), the player-assigned name and the paint item
 //! hashes.
 

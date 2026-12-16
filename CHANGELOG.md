@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.9
+
+- **Standalone VIper identity:** the Cargo/runtime package, DLL, and VIper store ID are now uniquely `viper-frosted-homes-garages`, `viper_frosted_homes_garages.dll`, and `frosted-homes-garages`. The `nearest_claimed` export keeps its name under the new package namespace; the companion VIper Garage caller is updated. Save keys remain the same, but VIper now stores them under `mods/viper-frosted-homes-garages/`; copy the contents of the previous `mods/viper-safehouses/` folder there, and copy the old launcher config to `mods/viper_frosted_homes_garages.toml` once to migrate data/settings.
+
 ## v0.6.8
 
 - **Identity: Frosted Homes & Garages now has its own VIper store ID** (`frosted-homes-garages`) instead of sharing Safehouses' `safehouses` listing. Its DLL is already separately named. The Cargo/runtime identity remains `viper-safehouses` to preserve existing save data and the `nearest_claimed` export used by companion mods; do not install the upstream Safehouses DLL alongside this fork.

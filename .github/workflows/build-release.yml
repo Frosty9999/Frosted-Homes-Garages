@@ -58,10 +58,12 @@ jobs:
           Keep the DLL and matching .ui.html together. viper-mod.toml is release metadata, not a
           file to place in mods/.
 
-          This fork has its own VIper store ID frosted-homes-garages and keeps the
-          viper-safehouses runtime identity for existing saves and companion-mod exports. It is a
-          replacement for upstream Safehouses, not a side-by-side install. If replacing an upstream
-          install, remove viper_safehouses.dll first; keep mods/viper-safehouses/ for saved data.
+          This mod has its own VIper store ID frosted-homes-garages, runtime package
+          viper-frosted-homes-garages, and DLL viper_frosted_homes_garages.dll. Its nearest_claimed
+          export is under the new package name. Remove older frosted_homes_garages.dll and
+          viper_safehouses.dll copies. To migrate, copy the contents of mods/viper-safehouses/ to
+          mods/viper-frosted-homes-garages/ and the old launcher TOML to
+          mods/viper_frosted_homes_garages.toml before launching.
           EOF
 
           zip="Frosted-Homes-Garages-v${version}.zip"

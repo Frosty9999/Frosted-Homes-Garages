@@ -1,9 +1,9 @@
 # What the VIper marketplace needs to know about this mod. The version is the one in Cargo.toml.
 id = "frosted-homes-garages"
-dll = "frosted_homes_garages.dll"
+dll = "viper_frosted_homes_garages.dll"
 name = "Frosted Homes & Garages"
 description = "Claim houses, hotels, motels, and apartments as safehouses. Use the Current Safehouse menu within 30 m of a claimed home for its features, with the personal 10-slot Vehicle Garage first; manage travel, sprint, house notes, icons, safe zones, and readable map blips."
 license = "GPL-3.0-or-later"
 upstream = "https://github.com/viper-mods/mod-safehouses"
 abi = 2
-ui = "frosted_homes_garages.ui.html"
+ui = "viper_frosted_homes_garages.ui.html"
