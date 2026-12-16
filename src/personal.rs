@@ -330,8 +330,10 @@ pub fn selected(g: &Game<'_>, menu: &mut Menu, state: &Shared, page: u32, row: u
                     refresh(g, state, menu)?;
                 }
                 2 => {
-                    store(g, state)?;
-                    refresh(g, state, menu)?;
+                    // The text prompt can't be shown while the mod's menu is open: close it
+                    // first, then ask for the name.
+                    menu.close();
+                    return store(g, state);
                 }
                 3 => {
                     forget_selected(g, state)?;

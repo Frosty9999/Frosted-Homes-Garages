@@ -1627,6 +1627,8 @@ impl MenuHandler for SafeMenu {
                     H_NOTE => {
                         let current = note(g, &h.id).unwrap_or_default();
                         let open = h.clone();
+                        // The text prompt can't be shown while the mod's menu is open.
+                        menu.close();
                         return g.ask_text("Note for this safehouse", &current, move |g, answer| {
                             let Some(text) = answer else { return Ok(()) };
                             set_note(g, &open.id, &text)?;
