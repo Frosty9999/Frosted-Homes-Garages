@@ -11,8 +11,9 @@
 //! The shown car stays out while the player is within [`LEAVE_RADIUS`] of the face; leaving the
 //! area puts it back into the garage. Opening the menu never removes it.
 //!
-//! - **Driveway face** ([`crate::driveway`]): a 10-space lot in front of the nearest claimed
-//!   safehouse, from this mod's own house list.
+//! - **Driveway face** ([`crate::driveway`]): one spot at the nearest claimed safehouse's recorded
+//!   driveway, from this mod's own house list. Every slot stands in that same spot, so switching
+//!   slots replaces the car there.
 //! - **Garage face** ([`crate::indoor`]): an indoor spot the player records with *Set garage
 //!   location here*.
 
@@ -110,10 +111,10 @@ pub fn home_page(g: &Game<'_>, state: &Shared) -> Page {
     let rows = vec![
         Row::submenu("Driveway face")
             .detail(detail.clone())
-            .description("10-space lot at your claimed safehouse: the selected car stands in the lot, the dropdown previews the rest"),
+            .description("One spot at your claimed safehouse's recorded driveway: the selected car stands there, the dropdown swaps which car stands in it"),
         Row::submenu("Garage face")
             .detail(detail)
-            .description("Indoor spot you record with Set garage location here: the selected car stands there, the dropdown previews the rest"),
+            .description("Indoor spot you record with Set garage location here: the selected car stands there, the dropdown swaps which car stands in it"),
     ];
     Page::new(PAGE_HOME, "Vehicle Garage", rows)
 }
