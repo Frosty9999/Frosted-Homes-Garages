@@ -98,25 +98,28 @@ const PAGE_WARDROBE: u32 = 3;
 const PAGE_CLOTHES: u32 = 4;
 const PAGE_HOTEL_TRAVEL: u32 = 5;
 const PAGE_TRAVEL: u32 = 7;
+// 8..=11 are the personal garage's pages (see `personal`).
+const PAGE_SAFEHOUSES: u32 = 12;
+const PAGE_KIND: u32 = 13;
 
-// Main page rows before the house list.
+// Main page rows.
 const ROW_SLEEP: usize = 0;
 const ROW_WARDROBE: usize = 1;
 const ROW_GARAGE: usize = 2;
-const ROW_HEAL: usize = 3;
-const ROW_CLEAR_NPCS: usize = 4;
-const ROW_WAYPOINT: usize = 5;
-const ROW_INSTANT_WARP: usize = 6;
-const ROW_HOTEL_TRAVEL: usize = 7;
-const ROW_SPRINT_INDOORS: usize = 8;
-const ROW_HOTEL_FT_TOGGLE: usize = 9;
-const ROW_PROMPTS: usize = 10;
-const ROW_BLIPS: usize = 11;
-const ROW_BED: usize = 12;
-const ROW_ADD: usize = 13;
-const ROW_LOG: usize = 14;
-const ROW_TRAVEL: usize = 15;
-const ROW_HOUSES: usize = 16;
+const ROW_SAFEHOUSES: usize = 3;
+const ROW_TRAVEL_PAGE: usize = 4;
+const ROW_HEAL: usize = 5;
+const ROW_CLEAR_NPCS: usize = 6;
+const ROW_WAYPOINT: usize = 7;
+const ROW_INSTANT_WARP: usize = 8;
+const ROW_HOTEL_TRAVEL: usize = 9;
+const ROW_SPRINT_INDOORS: usize = 10;
+const ROW_HOTEL_FT_TOGGLE: usize = 11;
+const ROW_PROMPTS: usize = 12;
+const ROW_BLIPS: usize = 13;
+const ROW_BED: usize = 14;
+const ROW_ADD: usize = 15;
+const ROW_LOG: usize = 16;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -156,8 +159,10 @@ struct House {
 struct State {
     cfg: Config,
     sprint: IndoorSprintState,
-    /// Houses shown on the main page, in row order (nearest first when the page was built).
+    /// The houses shown on the current Safehouses or kind page, in row order.
     listed: Vec<House>,
+    /// The kinds shown on the Safehouses page, in row order.
+    listed_kinds: Vec<blips::Kind>,
     /// Claimed houses shown on the Travel page, in row order (nearest first when the page was built).
     listed_travel: Vec<House>,
     /// Custom lobby<->room links shown on the Hotel Fast Travel page.
@@ -189,6 +194,7 @@ impl Default for State {
             cfg: Config::default(),
             sprint: IndoorSprintState::default(),
             listed: Vec::new(),
+            listed_kinds: Vec::new(),
             listed_travel: Vec::new(),
             listed_links: Vec::new(),
             open: None,
@@ -283,11 +289,11 @@ fn register(m: &mut Mod) {
         },
     );
 
-    // At the lot: a prompt on Down (and its own key) puts the selected car out, so the garage can
-    // be used without opening the menu.
+    // At a recorded garage or driveway: a prompt on D-pad Right (and E) opens the garage there, so
+    // the cars are reachable without going through the main menu.
     let pg_prompt = pg.clone();
     m.button_prompt(
-        ButtonPrompt::new(personal::PROMPT_GARAGE, PadButton::Down, Key::G).priority(55),
+        ButtonPrompt::new(personal::PROMPT_GARAGE, PadButton::Right, Key::E).priority(55),
         move |g| personal::prompt_action(g, &pg_prompt),
     );
 
@@ -608,6 +614,16 @@ fn nearest(g: &Game, at: Vec3, radius: f32, only_owned: bool) -> Option<House> {
         .filter(|(d, _)| *d <= radius)
         .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(core::cmp::Ordering::Equal))
         .map(|(_, h)| h)
+}
+
+/// Every house, nearest first when the player is in the game.
+fn nearby_houses(g: &Game) -> Vec<House> {
+    let here = g.player().and_then(|p| p.position()).ok();
+    let mut list = houses(g);
+    if let Some(h) = here {
+        list.sort_by(|a, b| a.at.distance(h).partial_cmp(&b.at.distance(h)).unwrap_or(core::cmp::Ordering::Equal));
+    }
+    list
 }
 
 fn slug(name: &str) -> String {
@@ -1168,6 +1184,18 @@ impl SafeMenu {
             Row::submenu("Vehicle Garage")
                 .detail(personal::detail(g, &self.pg))
                 .description("Your 10-slot garage: the selected car stands in the lot, the dropdown previews the rest"),
+            Row::submenu("Safehouses")
+                .detail(match claimed_count {
+                    0 => format!("{} · none claimed", list.len()),
+                    n => format!("{} · {n} claimed", list.len()),
+                })
+                .description("Every safehouse, grouped by what kind of place it is"),
+            Row::submenu("Travel")
+                .detail(match claimed_count {
+                    0 => String::from("none claimed"),
+                    n => format!("{n} claimed"),
+                })
+                .description("Jump to any claimed safehouse, nearest first"),
             Row::action("Heal & Refill")
                 .description("Restore full health and top up ammo for all carried weapons"),
             Row::action("Clear Interior NPCs")
@@ -1191,13 +1219,41 @@ impl SafeMenu {
             Row::action("Record the bed here").description("Stand at the bed of a claimed house"),
             Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
             Row::action("Log coordinates").description("Writes custom houses, beds and lobbies to viper.log"),
-            Row::submenu("Travel")
-                .detail(match claimed_count {
-                    0 => String::from("none claimed"),
-                    n => format!("{n} claimed"),
-                })
-                .description("Jump to any claimed safehouse, nearest first"),
         ];
+        self.state.borrow_mut().listed = list;
+        Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
+    }
+
+    fn safehouses_page(&self, g: &Game) -> Page {
+        let list = nearby_houses(g);
+        let mut rows = Vec::new();
+        let mut kinds = Vec::new();
+        for kind in blips::KINDS {
+            let group: Vec<&House> = list.iter().filter(|h| blips::kind(h) == kind).collect();
+            if group.is_empty() {
+                continue;
+            }
+            let claimed = group.iter().filter(|h| owned(g, &h.id)).count();
+            let detail = if claimed == 0 {
+                format!("{}", group.len())
+            } else {
+                format!("{claimed} of {} claimed", group.len())
+            };
+            rows.push(
+                Row::submenu(blips::title(kind))
+                    .detail(detail)
+                    .description("Safehouses of this kind, nearest first"),
+            );
+            kinds.push(kind);
+        }
+        self.state.borrow_mut().listed_kinds = kinds;
+        Page::new(PAGE_SAFEHOUSES, "Safehouses", rows)
+    }
+
+    fn kind_page(&self, g: &Game, kind: blips::Kind) -> Page {
+        let here = g.player().and_then(|p| p.position()).ok();
+        let list: Vec<House> = nearby_houses(g).into_iter().filter(|h| blips::kind(h) == kind).collect();
+        let mut rows = Vec::with_capacity(list.len());
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
             let tag = if owned(g, &h.id) { "claimed  " } else { "" };
@@ -1206,8 +1262,6 @@ impl SafeMenu {
                 (true, Some(text)) => format!("{tag}{text} · {dist}"),
                 _ => format!("{tag}{dist}"),
             };
-            // What kind of place it is, and whether it is the player's, as the map shows it.
-            let kind = blips::kind(h);
             rows.push(
                 Row::submenu(h.name.clone())
                     .detail(detail)
@@ -1215,7 +1269,7 @@ impl SafeMenu {
             );
         }
         self.state.borrow_mut().listed = list;
-        Page::new(PAGE_MAIN, format!("Safehouses v{VERSION}"), rows)
+        Page::new(PAGE_KIND, blips::title(kind), rows)
     }
 
     fn hotel_travel_page(&self, g: &Game) -> Page {
@@ -1382,6 +1436,10 @@ impl MenuHandler for SafeMenu {
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
         self.state.borrow_mut().menu_open = true;
         personal::opened(&self.pg);
+        // Standing at a recorded garage or driveway: the menu opens on the cars, not the top.
+        if let Some(page) = personal::open_here(g, &self.pg)? {
+            return Ok(page);
+        }
         Ok(self.main_page(g))
     }
 
@@ -1480,16 +1538,25 @@ impl MenuHandler for SafeMenu {
                     });
                 }
                 ROW_LOG => log_coordinates(g)?,
-                ROW_TRAVEL => {
+                ROW_SAFEHOUSES => {
+                    menu.push(self.safehouses_page(g));
+                }
+                ROW_TRAVEL_PAGE => {
                     menu.push(self.travel_page(g));
                 }
-                r if r >= ROW_HOUSES => {
-                    let h = self.state.borrow().listed.get(r - ROW_HOUSES).cloned();
-                    if let Some(h) = h {
-                        menu.push(self.house_page(g, &h));
-                    }
-                }
                 _ => {}
+            },
+            Event::Selected { page: PAGE_SAFEHOUSES, row } => {
+                let kind = self.state.borrow().listed_kinds.get(row).copied();
+                if let Some(kind) = kind {
+                    menu.push(self.kind_page(g, kind));
+                }
+            }
+            Event::Selected { page: PAGE_KIND, row } => {
+                let h = self.state.borrow().listed.get(row).cloned();
+                if let Some(h) = h {
+                    menu.push(self.house_page(g, &h));
+                }
             },
             Event::Selected { page: PAGE_HOTEL_TRAVEL, row } => match row {
                 HT_CH4_SUITE => {

@@ -302,6 +302,34 @@ pub fn opened(state: &Shared) {
     state.borrow_mut().swapping = None;
 }
 
+/// The garage face whose spot the player is standing at, if any.
+///
+/// The indoor spot wins when both are somehow in reach: it is the more deliberate of the two, and
+/// a recorded garage is normally inside the house the driveway belongs to.
+pub fn face_at(g: &Game<'_>) -> Option<Face> {
+    let me = g.player().ok()?;
+    let at = me.position().ok()?;
+    let near = |spot: Vec3| at.distance(spot) <= PROMPT_RADIUS;
+    if indoor::load(g).is_some_and(|location| near(location.at)) {
+        return Some(Face::Garage);
+    }
+    let safe = driveway::claimed(g)?;
+    let spot = driveway::load(g, &safe.id)?;
+    near(spot.at).then_some(Face::Driveway)
+}
+
+/// Opens the garage at the spot the player is standing at, or `None` when they are not at one, so
+/// the menu lands on the cars instead of the top of the list.
+pub fn open_here(g: &Game<'_>, state: &Shared) -> Result<Option<Page>> {
+    let Some(face) = face_at(g) else {
+        return Ok(None);
+    };
+    state.borrow_mut().face = face;
+    state.borrow_mut().swapping = None;
+    sync(g, state)?;
+    Ok(Some(face_page(g, state, face)?))
+}
+
 /// The menu closed: forget any half-started swap. The shown car is left exactly as it is.
 pub fn closed(state: &Shared) {
     state.borrow_mut().swapping = None;
@@ -654,40 +682,29 @@ pub fn tick(g: &Game<'_>, state: &Shared) {
     }
 }
 
-/// Offers the garage prompt while the player stands at the lot, so the selected car can be put out
-/// without opening the menu.
+/// Offers the garage prompt while the player stands at the lot, so the garage can be opened there
+/// instead of through the main menu.
 pub fn prompt(g: &Game<'_>, state: &Shared) {
-    let face = state.borrow().face;
-    let near = g
-        .player()
-        .ok()
-        .and_then(|p| p.position().ok())
-        .zip(face_anchor(g, face))
-        .is_some_and(|(at, anchor)| at.distance(anchor) <= PROMPT_RADIUS);
-    if !near {
-        g.withdraw_prompt(PROMPT_GARAGE);
-        return;
-    }
-    let selected = state.borrow().selected;
-    let Some(car) = slots::load(g, selected) else {
+    let Some(face) = face_at(g) else {
         g.withdraw_prompt(PROMPT_GARAGE);
         return;
     };
-    let _ = g.offer_prompt(PROMPT_GARAGE, &format!("Garage: {}", car.name));
+    // Standing at a spot makes that face the one the menu opens on.
+    state.borrow_mut().face = face;
+    let _ = g.offer_prompt(PROMPT_GARAGE, "Open the garage");
 }
 
-/// The garage prompt's action: puts the selected slot's car into the lot.
+/// The garage prompt's action: opens the mod's menu on this garage.
+///
+/// A prompt can't draw a page itself, so it asks the runtime for the menu, which lands on the face
+/// the player is standing at (see [`open_here`]).
 pub fn prompt_action(g: &Game<'_>, state: &Shared) -> Result<()> {
-    let selected = state.borrow().selected;
-    let Some(car) = slots::load(g, selected) else {
-        return Err(Error::Refused("this slot is Empty"));
-    };
     g.withdraw_prompt(PROMPT_GARAGE);
-    if state.borrow().shown.is_some_and(|s| s.slot == selected) {
-        return g.notify(&format!("{} is already in the lot", car.name));
+    if let Some(face) = face_at(g) {
+        state.borrow_mut().face = face;
     }
-    g.notify(&format!("Bringing {} out...", car.name))?;
-    sync(g, state)
+    let _ = g.open_menu();
+    Ok(())
 }
 
 /// Records the player's current position and heading as the nearest claimed safehouse's driveway,

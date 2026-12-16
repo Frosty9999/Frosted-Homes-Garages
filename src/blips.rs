@@ -123,3 +123,17 @@ pub fn menu_detail(kind: Kind, claimed: bool) -> String {
     let owner = if claimed { "yours" } else { "not claimed" };
     alloc::format!("{} · {owner}", kind.label())
 }
+
+/// What a group of houses of this kind is called in the menu.
+pub fn title(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Story => "Story safehouses",
+        Kind::Hotel => "Hotels",
+        Kind::Motel => "Motels",
+        Kind::Apartment => "Apartments",
+        Kind::Custom => "Your own spots",
+    }
+}
+
+/// Every kind, in the order the menu lists them.
+pub const KINDS: [Kind; 5] = [Kind::Story, Kind::Hotel, Kind::Motel, Kind::Apartment, Kind::Custom];
