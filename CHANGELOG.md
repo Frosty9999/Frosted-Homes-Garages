@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.2
+
+- **Change: the Driveway face is a spot you record per safehouse.** Instead of a ring drawn 15 m around the house — which put cars in yards, on lawns or through fences — *Set driveway here* records where you are standing, and that is where the car goes. The spot is your exact position and heading, stored per house (`garage.driveway.<id>`), so each claimed safehouse has its own driveway. A house with none recorded has no lot and says so, rather than dropping a car where it guesses.
+- **Change: all ten slots use that one spot.** Only one car is ever out, so picking another slot in the dropdown replaces the car standing there with the newly selected one, in the same place and facing the same way — rather than each slot getting a slightly different position in the yard.
+- **Fix: a heading was rounded** to four decimals when a driveway was saved; it is now stored at full precision.
+
 ## v0.6.1
 
 - **Change: the garage is now the "Vehicle Garage", under Wardrobe / Outfit.** Same personal 10-slot garage, renamed and moved up the main page.
