@@ -23,9 +23,14 @@ extern crate alloc;
 mod blips;
 mod clothing;
 mod config;
+mod driveway;
 mod fast_travel;
 mod garage;
+mod indoor;
 mod indoor_sprint;
+mod paint;
+mod personal;
+mod slots;
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -116,7 +121,8 @@ const ROW_BED: usize = 12;
 const ROW_ADD: usize = 13;
 const ROW_LOG: usize = 14;
 const ROW_TRAVEL: usize = 15;
-const ROW_HOUSES: usize = 16;
+const ROW_PERSONAL: usize = 16;
+const ROW_HOUSES: usize = 17;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -225,7 +231,7 @@ viper::register!(register);
 
 fn register(m: &mut Mod) {
     m.author("VIper").description(
-        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, driveway cars",
+        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, driveway garages, and a personal 10-slot VIper Garage (Driveway & Garage faces)",
     );
     let state: Shared = Rc::new(RefCell::new(State::default()));
 
@@ -270,7 +276,9 @@ fn register(m: &mut Mod) {
     });
 
     let s = state.clone();
+    let pg_unload = pg.clone();
     m.on_unload(move |g| {
+        personal::cleanup(g, &pg_unload);
         clear_blips(g, &s);
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
         let mut st = s.borrow_mut();
@@ -316,7 +324,28 @@ fn register(m: &mut Mod) {
     }
 
     // The standardized mod menu: the launcher assigns the player a free F5-F12 key for it.
-    m.mod_menu(SafeMenu { state: state.clone() });
+    let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
+    m.mod_menu(SafeMenu { state: state.clone(), pg: pg.clone() });
+
+    // Read-only lookup for other mods (e.g. VIper Garage's Driveway face): the nearest
+    // claimed safehouse to the player, as (name, position). It never changes any store key.
+    m.export(
+        "nearest_claimed",
+        "name and position of the nearest claimed safehouse to the player",
+        |g, _| {
+            let here = g.player()?.position()?;
+            let chosen = houses(g)
+                .into_iter()
+                .filter(|h| owned(g, &h.id))
+                .min_by(|a, b| {
+                    a.at.distance(here)
+                        .partial_cmp(&b.at.distance(here))
+                        .unwrap_or(core::cmp::Ordering::Equal)
+                })
+                .ok_or(Error::NotFound)?;
+            Ok(Args::new().with(chosen.name).with(chosen.at))
+        },
+    );
 
     m.command("safe_list", "the houses and which are claimed", |g, _| {
         let list: Vec<String> = houses(g)
@@ -1318,6 +1347,7 @@ fn remove_spawned(g: &Game, s: &Shared, house_id: &str) {
 
 struct SafeMenu {
     state: Shared,
+    pg: personal::Shared,
 }
 
 impl SafeMenu {
@@ -1376,6 +1406,9 @@ impl SafeMenu {
                     n => format!("{n} claimed"),
                 })
                 .description("Jump to any claimed safehouse, nearest first"),
+            Row::submenu("VIper Garage")
+                .detail(personal::detail(g, &self.pg))
+                .description("Personal 10-slot garage: Driveway face at your claimed safehouse, Garage face at a recorded indoor spot"),
         ];
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
@@ -1589,6 +1622,7 @@ impl MenuHandler for SafeMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
         g.withdraw_prompt(PROMPT_LOBBY_WARP);
         self.state.borrow_mut().menu_open = true;
+        personal::opened(&self.pg);
         Ok(self.main_page(g))
     }
 
@@ -1599,6 +1633,8 @@ impl MenuHandler for SafeMenu {
             o.release(g);
         }
         st.wardrobe_rows.clear();
+        drop(st);
+        personal::closed(&self.pg);
     }
 
     fn event(&mut self, g: &Game<'_>, menu: &mut Menu, event: Event) -> Result<()> {
@@ -1688,6 +1724,9 @@ impl MenuHandler for SafeMenu {
                 ROW_LOG => log_coordinates(g)?,
                 ROW_TRAVEL => {
                     menu.push(self.travel_page(g));
+                }
+                ROW_PERSONAL => {
+                    menu.push(personal::home_page(g, &self.pg));
                 }
                 r if r >= ROW_HOUSES => {
                     let h = self.state.borrow().listed.get(r - ROW_HOUSES).cloned();
@@ -1937,6 +1976,17 @@ impl MenuHandler for SafeMenu {
                 if let Some(page) = menu.page_mut() {
                     page.set_rows(p.rows);
                 }
+            }
+            Event::Selected { page, row }
+                if matches!(
+                    page,
+                    personal::PAGE_HOME
+                        | personal::PAGE_DRIVEWAY
+                        | personal::PAGE_GARAGE
+                        | personal::PAGE_PICK
+                ) =>
+            {
+                personal::selected(g, menu, &self.pg, page, row)?;
             }
             _ => {}
         }

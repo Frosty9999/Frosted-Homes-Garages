@@ -1,6 +1,6 @@
 # Safehouses
 
-Use any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: **Sprint Indoors**, **Instant Hotel Lobby <-> Room Elevator-Skip Fast Travel**, travel between claimed safehouses, garages, readable map blips, a per-house safe zone, Sleep & Save, Wardrobe, Heal & Refill, and NPC clearing.
+Use any safehouse, motel, enterable house, or Ch.4 Hotel Suite 701 as your own: **Sprint Indoors**, **Instant Hotel Lobby <-> Room Elevator-Skip Fast Travel**, travel between claimed safehouses, garages, a **VIper Garage** (a personal 10-slot garage with Driveway and Garage faces), readable map blips, a per-house safe zone, Sleep & Save, Wardrobe, Heal & Refill, and NPC clearing.
 
 A [VIper](https://github.com/viper-community/viper) mod for GTA VI. Install it from the mod store in the VIper launcher.
 
@@ -19,12 +19,14 @@ addresses can be re-targeted from the log.
   - Contextual one-click menu action, proximity `[E]` / D-Pad Right prompts (VIper's button prompts, so prompts and other mods' hints take turns), optional Key Binding (`hotel_lobby_room_warp`), and console command (`safe_warp`), protected by an interior floor settle guard.
 - **Travel between claimed safehouses:** The **Travel** page lists every claimed safehouse nearest first with its distance; selecting one jumps there through the same warp path and floor settle guard. Works anywhere on the map and refuses while you're in a vehicle.
 - **Garages:** Several named cars per safehouse, one per lot space (16 spaces). Keep the car you're in under a name, bring one to you, or forget one. Each car keeps its model, position, heading, tint, dirt and custom items, comes back in its own space when you arrive, and is removed when you leave the area. Saves with the old single `drive.<id>` car still load.
+- **VIper Garage (moved in from the separate VIper Garage mod):** A personal 10-slot garage, one system with two faces. Both faces show one car at a time plus a 10-card dropdown to pick any other slot; all 10 slots are always listed, empty ones reading "Empty" and staying selectable. Cars stay as data in this mod's own store keys (`garage.slot.<0..9>`) — model hash, the name you give it, primary and secondary paint and pearl colour — and only a summoned car physically exists: Retrieve spawns it, Store asks for its name and removes it, Forget deletes a slot's data, Swap exchanges two slots. The **Driveway face** puts the selected car in one of 10 spaces at 24 m from the nearest claimed safehouse (clear of the per-house garage's 16-space ring); the **Garage face** puts it at an indoor spot recorded with *Set garage location here*. The per-house garages above stay as they are.
 - **Readable map blips:** Every house gets a blip that says what the place is — hotel, motel, apartment, story safehouse or a spot you added, each with its own colour. Unclaimed houses flash; claiming a house, picking an icon, writing a note or keeping a car re-dresses that house's blip in place instead of rebuilding the map. A claimed house with cars gets an area blip over its lot, and each car put back has a blip that follows it.
 - **Notes and icons per house:** Give each house a short note (shown on the house page and in the house list) and a map icon picked from the game's blip table. Both go with a custom house when it is removed.
 - **Per-house safe zone:** A toggle on each house page clears your wanted level while you're inside that claimed house.
 - **Wardrobe and clothes editor:** Three persistent outfit slots, and a live editor for what you're wearing that names each piece and groups it by body slot, falling back to the hash when the game has no name for it.
 - **Sleep, heal and upkeep:** Sleep & Autosave (+8 hours and healed, the date rolling over at midnight), Heal & Ammo Refill, Clear Interior NPCs (people inside interiors on your floor only), per-house bed positions, and a waypoint to the nearest claimed house.
 - **Menu:** Registered through VIper's menu list, so the launcher assigns its own free key; the toggles (Sprint Indoors, hotel fast travel, `[E]` prompts, map blips, floor settle guard) are also in the Launcher Settings UI.
+- **Read-only exports:** `nearest_claimed` returns the nearest claimed safehouse to the player as `(name, position)`, for other mods' Driveway faces. It reads no other mod's keys and writes none.
 
 ## Building
 
