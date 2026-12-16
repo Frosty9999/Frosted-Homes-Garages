@@ -99,14 +99,43 @@ pub fn space_spot(spot: Spot, _slot: u8) -> (Vec3, f32) {
     (spot.at, spot.heading)
 }
 
+/// How far above the recorded point the ground is looked for from.
+const PROBE_UP: f32 = 2.0;
+
+/// Puts `at` on the ground below it.
+///
+/// A recorded driveway keeps the player's own position, and a ped's position isn't the road under
+/// their feet (it sits above it), so a car placed at the raw coordinate hangs in the air. This is
+/// the same pair of lookups the SDK's own `spawn_object_on_ground` uses: the game's ground probe
+/// first (it needs the collision to be loaded), then the terrain height map. With neither, the
+/// height is kept as it is rather than dropping the car into nothing.
+pub fn on_ground(g: &Game<'_>, at: Vec3) -> Vec3 {
+    if !at.is_finite() {
+        return at;
+    }
+    let from = Vec3::new(at.x, at.y, at.z + PROBE_UP);
+    let z = viper_rt::engine::ground_z(from)
+        .or_else(|| viper_rt::engine::terrain_height(at.x, at.y));
+    match z {
+        Some(z) if z.is_finite() => Vec3::new(at.x, at.y, z),
+        _ => at,
+    }
+}
+
 /// Points a driveway to the player's current position and heading.
+///
+/// The X and Y are the player's own coordinates. The Z is the ground under them rather than the
+/// ped's origin, which sits above it: a car placed at the origin hangs in the air, and that is what
+/// put cars off the ground. Outdoors the probe finds the road; indoors the floor is already under
+/// the player, so the position is taken as it is.
 pub fn spot_here(g: &Game<'_>, house_id: &str) -> Result<Spot> {
     let me = g.player()?;
-    let spot = Spot {
-        at: me.position()?,
-        heading: me.heading()?,
-        interior: me.interior()?.unwrap_or(0),
-    };
+    let mut at = me.position()?;
+    let interior = me.interior()?.unwrap_or(0);
+    if interior == 0 {
+        at = on_ground(g, at);
+    }
+    let spot = Spot { at, heading: me.heading()?, interior };
     save(g, house_id, &spot)?;
     Ok(spot)
 }

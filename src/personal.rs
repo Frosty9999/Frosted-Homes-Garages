@@ -543,10 +543,17 @@ fn finish_spawn(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result<()
                     "no driveway recorded for this house (stand where the cars should stand and use Set driveway here)",
                 ));
             };
-            driveway::space_spot(spot, slot)
+            // A recorded driveway outside is the player's own position, which sits above the road;
+            // drop it onto the ground. Inside an interior the floor is already under it.
+            let at = if spot.interior == 0 { driveway::on_ground(g, spot.at) } else { spot.at };
+            (at, spot.heading)
         }
         Face::Garage => match indoor::load(g) {
-            Some(location) => (location.at, location.heading),
+            Some(location) => {
+                // An older record kept the ped's origin; make sure the car rests on the floor.
+                let at = driveway::on_ground(g, location.at);
+                (at, location.heading)
+            }
             None => {
                 state.borrow_mut().pending = None;
                 return Err(Error::Refused(
@@ -705,7 +712,8 @@ fn record_garage_location(g: &Game<'_>, state: &Shared) -> Result<()> {
         g.notify("Stand inside an interior to set the garage location")?;
         return Err(Error::Refused("stand inside an interior to set the garage location"));
     };
-    let at = me.position()?;
+    // The ped's position is above the floor, so drop it onto the floor under the player.
+    let at = driveway::on_ground(g, me.position()?);
     let heading = me.heading()?;
     let location = indoor::Location { at, heading, interior };
     indoor::save(g, &location)?;
