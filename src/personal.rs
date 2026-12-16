@@ -40,15 +40,6 @@ const MODEL_WAIT_MS: u64 = 5000;
 /// How far from the face the shown car stays out. Leaving this radius puts it back in the garage.
 const LEAVE_RADIUS: f32 = 150.0;
 
-/// How near the face the garage prompt is offered.
-const PROMPT_RADIUS: f32 = 20.0;
-
-/// A prompt-requested menu open should be consumed immediately, never by a later key press.
-const PROMPT_OPEN_TTL_MS: u64 = 1000;
-
-/// The button prompt that retrieves the selected car while the player stands at the lot.
-pub const PROMPT_GARAGE: &str = "garage_retrieve";
-
 pub const PAGE_HOME: u32 = 8;
 pub const PAGE_DRIVEWAY: u32 = 9;
 pub const PAGE_GARAGE: u32 = 10;
@@ -85,8 +76,6 @@ struct Released {
 pub struct State {
     selected: u8,
     face: Face,
-    /// When the nearby prompt, rather than the menu key, requested the next menu open.
-    prompt_open_at: Option<u64>,
     /// The selected slot whose swap target is being chosen from the stored-vehicle picker.
     swapping: Option<u8>,
     /// The car in the lot, if one is out.
@@ -106,7 +95,6 @@ impl Default for State {
         Self {
             selected: 0,
             face: Face::Driveway,
-            prompt_open_at: None,
             swapping: None,
             shown: None,
             pending: None,
@@ -306,48 +294,9 @@ fn refresh(g: &Game<'_>, state: &Shared, menu: &mut Menu) -> Result<()> {
     Ok(())
 }
 
-/// The menu opened: forget any half-started swap and report whether the garage prompt requested it.
-pub fn opened(g: &Game<'_>, state: &Shared) -> bool {
-    let mut st = state.borrow_mut();
-    st.swapping = None;
-    st.prompt_open_at
-        .take()
-        .is_some_and(|at| g.now_ms().saturating_sub(at) <= PROMPT_OPEN_TTL_MS)
-}
-
-/// The garage face whose spot the player is standing at, if any.
-///
-/// The indoor spot wins when both are somehow in reach: it is the more deliberate of the two, and
-/// a recorded garage is normally inside the house the driveway belongs to.
-pub fn face_at(g: &Game<'_>) -> Option<Face> {
-    let me = g.player().ok()?;
-    let at = me.position().ok()?;
-    let near = |spot: Vec3| at.distance(spot) <= PROMPT_RADIUS;
-    if indoor::load(g).is_some_and(|location| near(location.at)) {
-        return Some(Face::Garage);
-    }
-    let safe = driveway::claimed(g)?;
-    let spot = driveway::load(g, &safe.id)?;
-    near(spot.at).then_some(Face::Driveway)
-}
-
-/// Opens the garage face for the nearby prompt, or `None` if the player has moved away before it
-/// was handled.
-pub fn open_here(g: &Game<'_>, state: &Shared) -> Result<Option<Page>> {
-    let Some(face) = face_at(g) else {
-        return Ok(None);
-    };
-    state.borrow_mut().face = face;
-    state.borrow_mut().swapping = None;
-    sync(g, state)?;
-    Ok(Some(face_page(g, state, face)?))
-}
-
 /// The menu closed: forget any half-started swap. The shown car is left exactly as it is.
 pub fn closed(state: &Shared) {
-    let mut st = state.borrow_mut();
-    st.swapping = None;
-    st.prompt_open_at = None;
+    state.borrow_mut().swapping = None;
 }
 
 /// Handles a selected row on one of the garage's pages.
@@ -774,37 +723,6 @@ pub fn tick(g: &Game<'_>, state: &Shared) {
             viper::log!("garage: putting the shown car away failed: {e:?}");
         }
     }
-}
-
-/// Offers the garage prompt while the player stands at the lot, so the garage can be opened there
-/// instead of through the main menu. The prompt is hidden while this mod's menu is open so it
-/// cannot be drawn over the garage picker.
-pub fn prompt(g: &Game<'_>, state: &Shared, menu_open: bool) {
-    if menu_open {
-        g.withdraw_prompt(PROMPT_GARAGE);
-        return;
-    }
-    let Some(face) = face_at(g) else {
-        g.withdraw_prompt(PROMPT_GARAGE);
-        return;
-    };
-    // Standing at a spot makes that face the one the menu opens on.
-    state.borrow_mut().face = face;
-    let _ = g.offer_prompt(PROMPT_GARAGE, "Open the garage");
-}
-
-/// The garage prompt's action: mark the next menu open to land on this garage face.
-///
-/// A prompt can't draw a page itself, so it asks the runtime for the menu and passes its intent
-/// through the one-shot open request consumed by [`opened`].
-pub fn prompt_action(g: &Game<'_>, state: &Shared) -> Result<()> {
-    g.withdraw_prompt(PROMPT_GARAGE);
-    if let Some(face) = face_at(g) {
-        state.borrow_mut().face = face;
-    }
-    state.borrow_mut().prompt_open_at = Some(g.now_ms());
-    let _ = g.open_menu();
-    Ok(())
 }
 
 /// Records the player's current position and heading as the nearest claimed safehouse's driveway,

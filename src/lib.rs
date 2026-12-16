@@ -85,13 +85,13 @@ const SLEEP_NEAR_HOUSE: f32 = 30.0;
 const SLEEP_NEAR_BED: f32 = 3.0;
 /// How near a claimed house the player has to be, inside an interior, for its safe zone to apply.
 const SAFE_ZONE_RADIUS: f32 = 40.0;
-/// How near a claimed house the player has to be to record its bed.
-const DRIVEWAY_NEAR: f32 = 60.0;
 const CLEAR_NPC_RADIUS: f32 = 25.0;
 const CLEAR_NPC_MAX_DZ: f32 = 4.0;
 const SLEEP_HOURS: u32 = 8;
-/// The prompt name (its action) for the contextual lobby <-> room warp.
-const PROMPT_LOBBY_WARP: &str = "lobby_warp";
+/// One shared E / D-pad Right action: Current Safehouse nearby, lobby fast travel otherwise.
+const PROMPT_CONTEXT: &str = "lobby_warp";
+/// A prompt-open request must be consumed immediately, never by a later menu-key press.
+const PROMPT_OPEN_TTL_MS: u64 = 1000;
 
 const PAGE_MAIN: u32 = 1;
 const PAGE_HOUSE: u32 = 2;
@@ -102,25 +102,34 @@ const PAGE_TRAVEL: u32 = 7;
 // 8..=11 are the personal garage's pages (see `personal`).
 const PAGE_SAFEHOUSES: u32 = 12;
 const PAGE_KIND: u32 = 13;
+const PAGE_CURRENT_SAFEHOUSE: u32 = 14;
 
 // Main page rows.
-const ROW_SLEEP: usize = 0;
-const ROW_WARDROBE: usize = 1;
-const ROW_GARAGE: usize = 2;
-const ROW_SAFEHOUSES: usize = 3;
-const ROW_TRAVEL_PAGE: usize = 4;
-const ROW_HEAL: usize = 5;
-const ROW_CLEAR_NPCS: usize = 6;
-const ROW_WAYPOINT: usize = 7;
-const ROW_INSTANT_WARP: usize = 8;
-const ROW_HOTEL_TRAVEL: usize = 9;
-const ROW_SPRINT_INDOORS: usize = 10;
-const ROW_HOTEL_FT_TOGGLE: usize = 11;
-const ROW_PROMPTS: usize = 12;
-const ROW_BLIPS: usize = 13;
-const ROW_BED: usize = 14;
-const ROW_ADD: usize = 15;
-const ROW_LOG: usize = 16;
+const ROW_SAFEHOUSES: usize = 0;
+const ROW_TRAVEL_PAGE: usize = 1;
+const ROW_HOTEL_TRAVEL: usize = 2;
+const ROW_SPRINT_INDOORS: usize = 3;
+const ROW_HOTEL_FT_TOGGLE: usize = 4;
+const ROW_PROMPTS: usize = 5;
+const ROW_BLIPS: usize = 6;
+const ROW_ADD: usize = 7;
+const ROW_LOG: usize = 8;
+
+// Current Safehouse page rows.
+const C_GARAGE: usize = 0;
+const C_SLEEP: usize = 1;
+const C_WARDROBE: usize = 2;
+const C_HEAL: usize = 3;
+const C_CLEAR_NPCS: usize = 4;
+const C_WAYPOINT: usize = 5;
+const C_INSTANT_WARP: usize = 6;
+const C_SAFE_ZONE: usize = 7;
+const C_NOTE: usize = 8;
+const C_ICON: usize = 9;
+const C_SET_LOBBY: usize = 10;
+const C_CLEAR_LOBBY: usize = 11;
+const C_RECORD_BED: usize = 12;
+const C_CLEAR_BED: usize = 13;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -174,6 +183,10 @@ struct State {
     blips: Vec<HouseBlip>,
     /// Whether the Safehouses menu is currently open.
     menu_open: bool,
+    /// Current claimed house associated with the currently offered context prompt.
+    offered_current_house: Option<House>,
+    /// One-shot current-house prompt request consumed by `SafeMenu::open`.
+    current_prompt_open_at: Option<u64>,
     /// Cached lobby <-> room links: the 30 ms tick reads them, and rebuilding them from the store
     /// every tick meant a `format!` and a `String` per house, 33 times a second.
     links: Option<Rc<Vec<LobbyRoomLink>>>,
@@ -201,6 +214,8 @@ impl Default for State {
             open: None,
             blips: Vec::new(),
             menu_open: false,
+            offered_current_house: None,
+            current_prompt_open_at: None,
             links: None,
             links_dirty: true,
             last_warp_ms: 0,
@@ -254,8 +269,6 @@ fn register(m: &mut Mod) {
         g.every(30, move |g| {
             fast_tick(g, &s_tick);
             personal::tick(g, &pg_tick);
-            let menu_open = s_tick.borrow().menu_open;
-            personal::prompt(g, &pg_tick, menu_open);
             Ok(Flow::Continue)
         });
 
@@ -266,10 +279,11 @@ fn register(m: &mut Mod) {
     let pg_unload = pg.clone();
     m.on_unload(move |g| {
         personal::cleanup(g, &pg_unload);
-        g.withdraw_prompt(personal::PROMPT_GARAGE);
         clear_blips(g, &s);
-        g.withdraw_prompt(PROMPT_LOBBY_WARP);
+        g.withdraw_prompt(PROMPT_CONTEXT);
         let mut st = s.borrow_mut();
+        st.offered_current_house = None;
+        st.current_prompt_open_at = None;
         indoor_sprint::shutdown(&mut st.sprint);
         st.pending_settle = None;
         if let Some(o) = st.wardrobe_before.take() {
@@ -279,24 +293,33 @@ fn register(m: &mut Mod) {
         Ok(())
     });
 
+    // Register before the shared prompt so a menu key rebound to E still opens the management page.
+    m.mod_menu(SafeMenu { state: state.clone(), pg: pg.clone() });
+
     let s_interact = state.clone();
     m.button_prompt(
-        ButtonPrompt::new(PROMPT_LOBBY_WARP, PadButton::Right, Key::E).priority(60),
+        ButtonPrompt::new(PROMPT_CONTEXT, PadButton::Right, Key::E).priority(60),
         move |g| {
-            if g.offer_prompt(PROMPT_LOBBY_WARP, "Fast travel")? == PromptState::Taken {
+            let offered_current = s_interact.borrow().offered_current_house.is_some();
+            if s_interact.borrow().menu_open {
                 return Ok(());
             }
-            try_proximity_warp(g, &s_interact, "prompt");
+            let label = if offered_current { "Current Safehouse" } else { "Fast travel" };
+            if g.offer_prompt(PROMPT_CONTEXT, label)? != PromptState::Shown {
+                return Ok(());
+            }
+            if offered_current {
+                if current_safehouse(g).is_none() {
+                    return Ok(());
+                }
+                s_interact.borrow_mut().current_prompt_open_at = Some(g.now_ms());
+                g.withdraw_prompt(PROMPT_CONTEXT);
+                let _ = g.open_menu();
+            } else {
+                try_proximity_warp(g, &s_interact, "prompt");
+            }
             Ok(())
         },
-    );
-
-    // At a recorded garage or driveway: a prompt on D-pad Right (and E) opens the garage there, so
-    // the cars are reachable without going through the main menu.
-    let pg_prompt = pg.clone();
-    m.button_prompt(
-        ButtonPrompt::new(personal::PROMPT_GARAGE, PadButton::Right, Key::E).priority(55),
-        move |g| personal::prompt_action(g, &pg_prompt),
     );
 
     // Optional rebindable hotkeys (unbound by default so they never collide with other mods).
@@ -318,9 +341,6 @@ fn register(m: &mut Mod) {
             })
         });
     }
-
-    // The standardized mod menu: the launcher assigns the player a free F5-F12 key for it.
-    m.mod_menu(SafeMenu { state: state.clone(), pg: pg.clone() });
 
     // Read-only lookup for other mods that use the driveway integration: the nearest claimed
     // safehouse to the player, as (name, position). It never changes any store key.
@@ -608,6 +628,12 @@ fn nearest_owned(g: &Game, at: Vec3, radius: f32) -> Option<House> {
     nearest(g, at, radius, true)
 }
 
+/// The Current Safehouse prompt is available within the same 30 m radius used for resting.
+fn current_safehouse(g: &Game) -> Option<House> {
+    let at = g.player().ok()?.position().ok()?;
+    nearest_owned(g, at, SLEEP_NEAR_HOUSE)
+}
+
 fn nearest(g: &Game, at: Vec3, radius: f32, only_owned: bool) -> Option<House> {
     houses(g)
         .into_iter()
@@ -784,11 +810,6 @@ fn waypoint_to_claimed(g: &Game, by_name: Option<String>) -> Result<String> {
     Ok(chosen.name)
 }
 
-/// The menu row's waypoint: the nearest claimed house, telling the player when there is none.
-fn waypoint_to_nearest_claimed(g: &Game) -> Result<()> {
-    waypoint_to_claimed(g, None).map(|_| ())
-}
-
 fn sleep(g: &Game) -> Result<()> {
     let me = g.player()?;
     if me.vehicle()?.is_some() {
@@ -870,10 +891,9 @@ fn clear_interior_npcs(g: &Game) -> Result<u32> {
     Ok(removed)
 }
 
-/// Records the bed position for the nearest claimed house.
-fn record_bed(g: &Game) -> Result<()> {
+/// Records the bed position for the current safehouse.
+fn record_bed(g: &Game, house: &House) -> Result<()> {
     let at = g.player()?.position()?;
-    let house = nearest_owned(g, at, DRIVEWAY_NEAR).ok_or(Error::Refused("no claimed safehouse within 60 m"))?;
     g.store().set_vec3(&format!("bed.{}", house.id), at)?;
     viper::log!("safehouses: bed for {} at ({:.2}, {:.2}, {:.2})", house.name, at.x, at.y, at.z);
     g.notify(&format!("Bed recorded for {}", house.name))
@@ -921,7 +941,7 @@ fn log_coordinates(g: &Game) -> Result<()> {
 fn warp_player(g: &Game, s: &Shared, dst: Vec3, msg: &str, trigger: &str) -> Result<()> {
     let me = g.player()?;
     let from = me.position().unwrap_or(dst);
-    g.withdraw_prompt(PROMPT_LOBBY_WARP);
+    g.withdraw_prompt(PROMPT_CONTEXT);
     me.teleport(dst)?;
     let now = g.now_ms();
     {
@@ -1050,15 +1070,26 @@ fn fast_tick(g: &Game, s: &Shared) {
         indoor_sprint::tick(g, &me, in_interior, enabled, &mut st.sprint);
     }
 
-    // 3. Proximity Lobby <-> Room prompt, offered through VIper's shared prompt table so other
-    //    mods' prompts and the game's own hints take turns instead of overwriting each other.
-    let prox_active = s.borrow().cfg.proximity_warps_active();
-    if !prox_active {
-        g.withdraw_prompt(PROMPT_LOBBY_WARP);
+    // 3. Offer one shared E / D-pad Right prompt. A claimed house takes priority and opens its
+    //    Current Safehouse menu; elsewhere, the same prompt remains the lobby fast-travel action.
+    let menu_open = s.borrow().menu_open;
+    let current = if !menu_open {
+        me.position().ok().and_then(|at| nearest_owned(g, at, SLEEP_NEAR_HOUSE))
+    } else {
+        None
+    };
+    s.borrow_mut().offered_current_house = current.clone();
+    if current.is_some() {
+        let _ = g.offer_prompt(PROMPT_CONTEXT, "Current Safehouse");
         return;
     }
 
-    let menu_open = s.borrow().menu_open;
+    let prox_active = s.borrow().cfg.proximity_warps_active();
+    if !prox_active {
+        g.withdraw_prompt(PROMPT_CONTEXT);
+        return;
+    }
+
     let here = if on_foot && !menu_open { me.position().ok() } else { None };
     let trigger = here.and_then(|pos| {
         let links = lobby_links(g, s);
@@ -1068,10 +1099,10 @@ fn fast_tick(g: &Game, s: &Shared) {
     match trigger.filter(|_| !in_cooldown) {
         Some(t) => {
             // Offered again every tick: it lapses about a second after the last offer.
-            let _ = g.offer_prompt(PROMPT_LOBBY_WARP, &t.label);
+            let _ = g.offer_prompt(PROMPT_CONTEXT, &t.label);
         }
         None => {
-            g.withdraw_prompt(PROMPT_LOBBY_WARP);
+            g.withdraw_prompt(PROMPT_CONTEXT);
         }
     }
 }
@@ -1164,50 +1195,23 @@ impl SafeMenu {
         if let Some(h) = here {
             list.sort_by(|a, b| a.at.distance(h).partial_cmp(&b.at.distance(h)).unwrap_or(core::cmp::Ordering::Equal));
         }
-        let near = here.and_then(|h| nearest_owned(g, h, SLEEP_NEAR_HOUSE));
-        let near_detail = near.as_ref().map_or("not at a claimed house".to_string(), |h| h.name.clone());
-        let nearest_claimed = here.and_then(|p| nearest(g, p, f32::MAX, true));
-        let nearest_claimed_detail = nearest_claimed.as_ref().map_or("no claimed house yet".to_string(), |h| {
-            let d = here.map_or(0.0, |p| h.at.distance(p));
-            if d >= 1000.0 { format!("{} · {:.1} km", h.name, d / 1000.0) } else { format!("{} · {d:.0} m", h.name) }
-        });
         let links = custom_lobby_links(g);
-        let ctx_warp = fast_travel::resolve_contextual_warp(here, &links);
         let cfg = self.state.borrow().cfg;
         let claimed_count = list.iter().filter(|h| owned(g, &h.id)).count();
 
-        let mut rows = alloc::vec![
-            Row::action("Sleep & save")
-                .detail(near_detail.clone())
-                .description("Within 30 m of a claimed house (or 3 m of its bed): +8 hours, healed, autosave"),
-            Row::submenu("Wardrobe / Outfit")
-                .detail(near.as_ref().map_or(String::new(), |h| h.name.clone()))
-                .description("Save/wear outfit slots or edit your current clothes"),
-            Row::submenu("Vehicle Garage")
-                .detail(personal::detail(g))
-                .description("Your 10-slot garage: stores vehicles in the next open slot and lists stored cars only"),
+        let rows = alloc::vec![
             Row::submenu("Safehouses")
                 .detail(match claimed_count {
                     0 => format!("{} · none claimed", list.len()),
                     n => format!("{} · {n} claimed", list.len()),
                 })
-                .description("Every safehouse, grouped by what kind of place it is"),
+                .description("Manage every safehouse, grouped by what kind of place it is"),
             Row::submenu("Travel")
                 .detail(match claimed_count {
                     0 => String::from("none claimed"),
                     n => format!("{n} claimed"),
                 })
                 .description("Jump to any claimed safehouse, nearest first"),
-            Row::action("Heal & Refill")
-                .description("Restore full health and top up ammo for all carried weapons"),
-            Row::action("Clear Interior NPCs")
-                .description("Remove NPCs inside your current safehouse floor (within 25 m)"),
-            Row::action("Waypoint to nearest claimed house")
-                .detail(nearest_claimed_detail.clone())
-                .description("Puts a map waypoint on the closest claimed safehouse, wherever you are"),
-            Row::action(ctx_warp.menu_label)
-                .detail(ctx_warp.menu_detail)
-                .description("Instant Lobby <-> Room shortcut (skips elevators & stairs; also bindable in Key Bindings)"),
             Row::submenu("Hotel & Lobby Fast Travel")
                 .detail(format!("{} pair(s)", 1 + links.len()))
                 .description("Direct jumps between Ch.4 Hotel Lobby & Suite 701 or link a lobby to any safehouse"),
@@ -1218,12 +1222,53 @@ impl SafeMenu {
             Row::toggle("Lobby & Elevator Prompts [E]", cfg.lobby_auto_prompt)
                 .description("Show [E] / D-Pad Right warp prompts at Ch.4 Hotel elevators, Suite 701, and linked lobbies"),
             Row::toggle("Map blips for claimed houses", cfg.map_blips),
-            Row::action("Record the bed here").description("Stand at the bed of a claimed house"),
             Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
             Row::action("Log coordinates").description("Writes custom houses, beds and lobbies to viper.log"),
         ];
         self.state.borrow_mut().listed = list;
         Page::new(PAGE_MAIN, format!("Frosted Homes & Garages v{VERSION}"), rows)
+    }
+
+    fn current_safehouse_page(&self, g: &Game, house: &House) -> Page {
+        let here = g.player().and_then(|p| p.position()).ok();
+        let links = custom_lobby_links(g);
+        let warp = fast_travel::resolve_contextual_warp(here, &links);
+        let has_lobby = fast_travel::custom_lobby(g, &house.id).is_some();
+        let has_bed = bed(g, &house.id).is_some();
+        let rows = alloc::vec![
+            Row::submenu("Vehicle Garage")
+                .detail(personal::detail(g))
+                .description("Open this safehouse's Driveway or the indoor Garage face; manage all 10 saved vehicles"),
+            Row::action("Sleep & save")
+                .detail(house.name.clone())
+                .description("Rest for 8 hours, heal, and autosave at this claimed safehouse"),
+            Row::submenu("Wardrobe / Outfit")
+                .description("Save or wear outfits, or edit the clothes you are wearing"),
+            Row::action("Heal & Refill")
+                .description("Restore full health and top up ammo for all carried weapons"),
+            Row::action("Clear Interior NPCs")
+                .description("Remove NPCs inside this safehouse floor (within 25 m)"),
+            Row::action(format!("Waypoint to {}", house.name)),
+            Row::action(warp.menu_label)
+                .detail(warp.menu_detail)
+                .description("Instant Lobby <-> Room shortcut (skips elevators & stairs)"),
+            Row::toggle("Safe Zone", safe_zone(g, &house.id))
+                .description("Clear your wanted level while inside this claimed house"),
+            Row::action("Note")
+                .detail(note_detail(g, &house.id))
+                .description("Your reminder for this safehouse, shown in the house list"),
+            Row::action("Map icon")
+                .detail(icon_label(g, &house.id))
+                .description("Cycle this safehouse's map blip icon"),
+            Row::action("Link lobby entrance here")
+                .detail(if has_lobby { "linked" } else { "none" })
+                .description("Pair your current spot with this safehouse for Lobby <-> Room travel"),
+            Row::action("Forget the lobby link").detail(if has_lobby { "set" } else { "none" }),
+            Row::action("Record the bed here").detail(if has_bed { "already recorded" } else { "not set" }),
+            Row::action("Forget the bed").detail(if has_bed { "set" } else { "none" }),
+        ];
+        self.state.borrow_mut().open = Some(house.clone());
+        Page::new(PAGE_CURRENT_SAFEHOUSE, format!("Current Safehouse · {}", house.name), rows)
     }
 
     fn safehouses_page(&self, g: &Game) -> Page {
@@ -1435,22 +1480,29 @@ fn clothes_rows(pieces: &[clothing::Piece]) -> Vec<Option<clothing::Piece>> {
 
 impl MenuHandler for SafeMenu {
     fn open(&mut self, g: &Game<'_>) -> Result<Page> {
-        g.withdraw_prompt(PROMPT_LOBBY_WARP);
-        g.withdraw_prompt(personal::PROMPT_GARAGE);
-        self.state.borrow_mut().menu_open = true;
-        let opened_from_prompt = personal::opened(g, &self.pg);
-        // The bound menu key always starts at the main page; only the nearby garage prompt skips to the cars.
-        if opened_from_prompt {
-            if let Some(page) = personal::open_here(g, &self.pg)? {
-                return Ok(page);
+        g.withdraw_prompt(PROMPT_CONTEXT);
+        let prompt_open = {
+            let mut st = self.state.borrow_mut();
+            st.menu_open = true;
+            st.offered_current_house = None;
+            st.current_prompt_open_at.take()
+        };
+        if let Some(at) = prompt_open {
+            if g.now_ms().saturating_sub(at) <= PROMPT_OPEN_TTL_MS {
+                if let Some(house) = current_safehouse(g) {
+                    return Ok(self.current_safehouse_page(g, &house));
+                }
             }
         }
+        // The assigned menu key always opens the management page; only the nearby prompt opens this house's menu.
         Ok(self.main_page(g))
     }
 
     fn closed(&mut self, g: &Game<'_>) {
         let mut st = self.state.borrow_mut();
         st.menu_open = false;
+        st.offered_current_house = None;
+        st.current_prompt_open_at = None;
         if let Some(o) = st.wardrobe_before.take() {
             o.release(g);
         }
@@ -1476,7 +1528,7 @@ impl MenuHandler for SafeMenu {
                     st.cfg
                 };
                 if !on {
-                    g.withdraw_prompt(PROMPT_LOBBY_WARP);
+                    g.withdraw_prompt(PROMPT_CONTEXT);
                 }
                 let _ = cfg.save(g);
             }
@@ -1487,7 +1539,7 @@ impl MenuHandler for SafeMenu {
                     st.cfg
                 };
                 if !on {
-                    g.withdraw_prompt(PROMPT_LOBBY_WARP);
+                    g.withdraw_prompt(PROMPT_CONTEXT);
                 }
                 let _ = cfg.save(g);
             }
@@ -1501,33 +1553,15 @@ impl MenuHandler for SafeMenu {
                 refresh_blips(g, &self.state);
             }
             Event::Selected { page: PAGE_MAIN, row } => match row {
-                ROW_SLEEP => {
-                    menu.close();
-                    sleep(g)?;
+                ROW_SAFEHOUSES => {
+                    menu.push(self.safehouses_page(g));
                 }
-                ROW_WARDROBE => {
-                    menu.push(self.wardrobe_page(g));
-                }
-                ROW_GARAGE => {
-                    menu.push(personal::home_page(g, &self.pg));
-                }
-                ROW_HEAL => {
-                    heal_and_refill(g)?;
-                }
-                ROW_CLEAR_NPCS => {
-                    clear_interior_npcs(g)?;
-                }
-                ROW_WAYPOINT => {
-                    waypoint_to_nearest_claimed(g)?;
-                }
-                ROW_INSTANT_WARP => {
-                    menu.close();
-                    trigger_contextual_warp(g, &self.state, "menu")?;
+                ROW_TRAVEL_PAGE => {
+                    menu.push(self.travel_page(g));
                 }
                 ROW_HOTEL_TRAVEL => {
                     menu.push(self.hotel_travel_page(g));
                 }
-                ROW_BED => record_bed(g)?,
                 ROW_ADD => {
                     let at = g.player()?.position()?;
                     menu.close();
@@ -1543,14 +1577,85 @@ impl MenuHandler for SafeMenu {
                     });
                 }
                 ROW_LOG => log_coordinates(g)?,
-                ROW_SAFEHOUSES => {
-                    menu.push(self.safehouses_page(g));
-                }
-                ROW_TRAVEL_PAGE => {
-                    menu.push(self.travel_page(g));
-                }
                 _ => {}
             },
+            Event::Selected { page: PAGE_CURRENT_SAFEHOUSE, row } => {
+                let Some(house) = self.state.borrow().open.clone() else { return Ok(()) };
+                match row {
+                    C_GARAGE => menu.push(personal::home_page(g, &self.pg)),
+                    C_SLEEP => {
+                        menu.close();
+                        sleep(g)?;
+                    }
+                    C_WARDROBE => menu.push(self.wardrobe_page(g)),
+                    C_HEAL => heal_and_refill(g)?,
+                    C_CLEAR_NPCS => clear_interior_npcs(g)?,
+                    C_WAYPOINT => {
+                        g.set_waypoint(house.at)?;
+                        g.notify(&format!("Waypoint set: {}", house.name))?;
+                    }
+                    C_INSTANT_WARP => {
+                        menu.close();
+                        trigger_contextual_warp(g, &self.state, "current_safehouse")?;
+                    }
+                    C_NOTE => {
+                        let current = note(g, &house.id).unwrap_or_default();
+                        let open = house.clone();
+                        menu.close();
+                        return g.ask_text("Note for this safehouse", &current, move |g, answer| {
+                            let Some(text) = answer else { return Ok(()) };
+                            set_note(g, &open.id, &text)?;
+                            g.notify(&if note(g, &open.id).is_some() {
+                                format!("Note saved for {}", open.name)
+                            } else {
+                                format!("Note cleared for {}", open.name)
+                            })
+                        });
+                    }
+                    C_ICON => {
+                        cycle_icon(g, &house.id)?;
+                        update_blip(g, &self.state, &house);
+                        let page = self.current_safehouse_page(g, &house);
+                        if let Some(current) = menu.page_mut() {
+                            current.set_rows(page.rows);
+                        }
+                        g.notify(&format!("Map icon: {}", icon_label(g, &house.id)))?;
+                    }
+                    C_SET_LOBBY => {
+                        let at = g.player()?.position()?;
+                        fast_travel::set_custom_lobby(g, &house.id, at)?;
+                        links_changed(&self.state);
+                        g.notify(&format!("Linked lobby entrance for {}", house.name))?;
+                        let page = self.current_safehouse_page(g, &house);
+                        if let Some(current) = menu.page_mut() {
+                            current.set_rows(page.rows);
+                        }
+                    }
+                    C_CLEAR_LOBBY => {
+                        fast_travel::clear_custom_lobby(g, &house.id);
+                        links_changed(&self.state);
+                        let page = self.current_safehouse_page(g, &house);
+                        if let Some(current) = menu.page_mut() {
+                            current.set_rows(page.rows);
+                        }
+                    }
+                    C_RECORD_BED => {
+                        record_bed(g, &house)?;
+                        let page = self.current_safehouse_page(g, &house);
+                        if let Some(current) = menu.page_mut() {
+                            current.set_rows(page.rows);
+                        }
+                    }
+                    C_CLEAR_BED => {
+                        g.store().remove(&format!("bed.{}", house.id));
+                        let page = self.current_safehouse_page(g, &house);
+                        if let Some(current) = menu.page_mut() {
+                            current.set_rows(page.rows);
+                        }
+                    }
+                    _ => {}
+                }
+            }
             Event::Selected { page: PAGE_SAFEHOUSES, row } => {
                 let kind = self.state.borrow().listed_kinds.get(row).copied();
                 if let Some(kind) = kind {
@@ -1680,6 +1785,16 @@ impl MenuHandler for SafeMenu {
                     }
                     None => {}
                 }
+            }
+            Event::Toggled { page: PAGE_CURRENT_SAFEHOUSE, row: C_SAFE_ZONE, on } => {
+                let Some(house) = self.state.borrow().open.clone() else { return Ok(()) };
+                g.store().set(&format!("safe.{}", house.id), on)?;
+                viper::log!("safehouses: safe zone at {} {}", house.name, if on { "on" } else { "off" });
+                let _ = g.notify(&if on {
+                    format!("Safe zone on at {}", house.name)
+                } else {
+                    format!("Safe zone off at {}", house.name)
+                });
             }
             Event::Toggled { page: PAGE_HOUSE, row: H_CLAIM, on } => {
                 let Some(h) = self.state.borrow().open.clone() else { return Ok(()) };

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.7
+
+- **Change: split the menus by context.** The assigned menu key opens the management page. Within 30 m of a claimed safehouse, the shared E / D-pad Right prompt opens a distinct Current Safehouse menu, with Vehicle Garage first, followed by rest, wardrobe, healing, interior, travel, and per-house controls. Local features are no longer top-level on the management page. Outside that radius, the same prompt offers lobby fast travel when enabled; using one prompt action prevents competing menus or duplicate E actions.
+
 ## v0.6.6
 
 - **Branding: Frosted Homes & Garages.** The release name, in-game menu, launcher settings page, and DLL/UI filenames now use the new project identity. VIper store ID `safehouses`, ABI 2, Cargo package/runtime identity `viper-safehouses`, save/settings keys, and upstream attribution remain unchanged so existing data and inter-mod calls continue to work.

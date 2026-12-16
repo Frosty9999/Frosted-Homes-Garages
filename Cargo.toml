@@ -1,7 +1,7 @@
 [package]
 name = "viper-safehouses"
-description = "Frosted Homes & Garages for GTA VI: claim safehouses, sprint indoors, fast travel between rooms and homes, manage outfits, and summon cars from a personal 10-slot garage."
-version = "0.6.6"
+description = "Frosted Homes & Garages for GTA VI: claim safehouses, open a Current Safehouse feature menu nearby, sprint indoors, fast travel, manage outfits, and store vehicles in a personal 10-slot garage."
+version = "0.6.7"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false

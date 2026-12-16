@@ -2,7 +2,7 @@
 id = "safehouses"
 dll = "frosted_homes_garages.dll"
 name = "Frosted Homes & Garages"
-description = "Claim houses, hotels, motels, and apartments as safehouses. Sprint indoors; travel between rooms and claimed homes; sleep, heal, and manage outfits; set house notes, icons, and safe zones; and use a personal 10-slot Vehicle Garage with driveway and indoor parking plus readable map blips."
+description = "Claim houses, hotels, motels, and apartments as safehouses. Use the Current Safehouse menu within 30 m of a claimed home for its features, with the personal 10-slot Vehicle Garage first; manage travel, sprint, house notes, icons, safe zones, and readable map blips."
 license = "GPL-3.0-or-later"
 upstream = "https://github.com/viper-mods/mod-safehouses"
 abi = 2
