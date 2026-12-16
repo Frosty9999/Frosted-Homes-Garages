@@ -106,13 +106,14 @@ pub fn space_spot(spot: Spot, space: u8) -> (Vec3, f32) {
     if index == 0 {
         return (spot.at, spot.heading);
     }
-    // Sideways from a heading of 0 (north) is east; headings turn the same way.
-    let (dx, dy) = (spot.heading.sin(), spot.heading.cos());
+    // The right-hand vector of the recorded heading: sideways along the driveway's line, without
+    // needing sine or cosine (which `no_std` doesn't have).
+    let right = viper_rt::math::basis(spot.heading)[0];
     // `left` and `right` alternate: 1, -1, 2, -2, ...
     let step = ((index + 1) / 2) as f32;
     let sign = if index % 2 == 1 { 1.0 } else { -1.0 };
     let offset = step * SPACE_GAP * sign;
-    let at = Vec3::new(spot.at.x + dx * offset, spot.at.y + dy * offset, spot.at.z);
+    let at = Vec3::new(spot.at.x + right.x * offset, spot.at.y + right.y * offset, spot.at.z);
     (at, spot.heading)
 }
 
@@ -186,7 +187,7 @@ mod tests {
 
     #[test]
     fn a_turned_driveway_turns_its_spaces() {
-        // Facing east: the line of spaces runs north to south.
+        // Facing west (heading a quarter turn): the line of spaces runs north to south.
         let spot = Spot { heading: HALF_PI, ..spot() };
         let (one, _) = space_spot(spot, 1);
         assert!((one.x - spot.at.x).abs() < 0.01);
