@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.4
+
+- **New: a garage prompt that opens the menu at the garage.** Standing at a recorded garage or driveway, a prompt (D-pad Right, key `E`) opens the menu straight on that garage's page, and the menu's own key does the same when you are at one — the cars no longer need walking through the main page.
+- **Change: safehouses moved into their own submenu, grouped by kind.** The main page no longer lists every safehouse flat. One **Safehouses** row shows the total and how many are claimed, and opens a page grouping them as Story safehouses, Hotels, Motels, Apartments and your own spots, each with its count and only listing kinds that have houses. Picking a kind lists its houses nearest first as before.
+- **Fix: cars no longer left stacked on exit from Store.** If you stored a car you had driven and then stepped out, it stayed in the lot beside the slot's car; leaving now removes the car you drove before placing the slot's car.
+
+## v0.6.3
+
+- **Fix: cars no longer hang in the air.** A driveway spot kept the player's own position, and a ped's position sits above the road under their feet, so the car spawned at that height and floated. Every spawn now drops its point onto the ground first — the game's ground probe, falling back to the terrain height map when the collision isn't loaded — which is the same pair of lookups the SDK itself uses to place objects on the ground. Recording a spot does the same, so what is saved is already a ground height, and the Garage face gets the same treatment for its floor.
+
 ## v0.6.2
 
 - **Change: the Driveway face is a spot you record per safehouse.** Instead of a ring drawn 15 m around the house — which put cars in yards, on lawns or through fences — *Set driveway here* records where you are standing, and that is where the car goes. The spot is your exact position and heading, stored per house (`garage.driveway.<id>`), so each claimed safehouse has its own driveway. A house with none recorded has no lot and says so, rather than dropping a car where it guesses.
