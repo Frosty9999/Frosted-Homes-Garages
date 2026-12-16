@@ -3,6 +3,7 @@
 ## v0.6.0
 
 - **Change: the VIper Garage is the garage** — the per-house 16-space garage is gone: its house page Garage section, the "Park this car here" row, the 16-space lot with its cars coming back on arrival, its store keys and its map blips. The personal garage is the only garage now: 10 spaces, and no others. Its Driveway face's lot is back on the 15 m ring (there is no other lot left to keep clear of), and the car it summons gets a blip that follows it on the map.
+- **Fix: Store did nothing** — VIper won't show a text prompt while a mod's menu is open, so "Name this car" was refused before it appeared; the menu now closes first (the house Note prompt had the same bug). And the first car saved in an empty garage now stays displayed (only saved, not removed), so a car is always shown at the garage.
 
 ## v0.5.0
 
