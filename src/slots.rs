@@ -3,7 +3,7 @@
 //! Each occupied slot lives under its own key `garage.slot.<0..9>` in this mod's store
 //! (`mods/viper-safehouses/store.txt`). The line `v1 <model hex> <primary|-> <secondary|->
 //! <pearl|-> <name>` keeps the model hash (u64), the player-assigned name and the paint item
-//! hashes. The per-house garage keys (`car.<house>.<id>`, `drive.<house>`) are never touched.
+//! hashes.
 
 use alloc::format;
 use alloc::string::{String, ToString};

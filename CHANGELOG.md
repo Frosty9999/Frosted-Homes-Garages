@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.0
+
+- **Change: the VIper Garage is the garage** — the per-house 16-space garage is gone: its house page Garage section, the "Park this car here" row, the 16-space lot with its cars coming back on arrival, its store keys and its map blips. The personal garage is the only garage now: 10 spaces, and no others. Its Driveway face's lot is back on the 15 m ring (there is no other lot left to keep clear of), and the car it summons gets a blip that follows it on the map.
+
 ## v0.5.0
 
 - **New: VIper Garage (moved in from the separate VIper Garage mod)** — a personal 10-slot garage with one car shown at a time plus a 10-card dropdown to pick any other slot; all 10 slots are always listed, empty ones reading "Empty" and staying selectable. Cars stay as data in this mod's own store keys (`garage.slot.<0..9>`): model hash, the name you give it, primary/secondary paint and pearl colour; only a summoned car physically exists (Retrieve spawns it, Store asks for a name and removes the car, Forget deletes a slot's data, Swap exchanges two slots). The **Driveway face** puts the selected slot's car in one of 10 spaces at 24 m from the nearest claimed safehouse, clear of the per-house garage's 16-space ring; the **Garage face** puts it at an indoor spot recorded with *Set garage location here*. The per-house garages stay as they are, and the new keys never touch theirs.

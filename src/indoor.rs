@@ -2,7 +2,7 @@
 //!
 //! `garage.location` holds `x,y,z`, `garage.location.heading` the heading in radians and
 //! `garage.location.interior` the game interior id read from the player at recording time
-//! (never a hardcoded interior hash). The per-house garage keys are never touched.
+//! (never a hardcoded interior hash).
 
 use alloc::format;
 use viper::{Error, Game, Result, Vec3};

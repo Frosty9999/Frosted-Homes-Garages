@@ -23,7 +23,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use viper::menu::{Input, Menu, Page, Row};
-use viper::{Error, Flow, Game, Model, Result, ScriptHandle, Vec3};
+use viper::{Blip, Error, Flow, Game, Model, Result, ScriptHandle, Vec3};
 
 use crate::driveway;
 use crate::indoor;
@@ -45,11 +45,13 @@ pub enum Face {
     Garage,
 }
 
-/// The one summoned car this mod tracks: its slot and the entity's script handle.
+/// The one summoned car this mod tracks: its slot, the entity's script handle, and the blip that
+/// follows it on the map (so it can be found).
 #[derive(Clone, Copy)]
 struct Summoned {
     slot: u8,
     handle: ScriptHandle,
+    blip: Option<Blip>,
 }
 
 pub struct State {
@@ -484,6 +486,9 @@ fn forget_selected(g: &Game<'_>, state: &Shared) -> Result<()> {
                 return Err(Error::Refused("get out of the shown car before forgetting it"));
             }
             delete_vehicle(g, s.handle)?;
+            if let Some(blip) = s.blip {
+                let _ = g.remove_blip(blip);
+            }
             clear_if(state, s.handle);
         }
     }
@@ -521,6 +526,9 @@ fn finish_swap(g: &Game<'_>, state: &Shared, source: u8, target: u8) -> Result<(
                 return Err(Error::Refused("get out of the shown car before swapping"));
             }
             delete_vehicle(g, s.handle)?;
+            if let Some(blip) = s.blip {
+                let _ = g.remove_blip(blip);
+            }
             clear_if(state, s.handle);
         }
     }
@@ -606,10 +614,12 @@ fn finish_retrieve(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result
         state.borrow_mut().pending = None;
         return Err(e);
     }
+    // A blip that follows the car, so it can be found on the map.
+    let blip = crate::blips::blip_for_vehicle(g, &format!("{} · personal garage", car.name), &vehicle);
     {
         let mut st = state.borrow_mut();
         st.pending = None;
-        st.summoned = Some(Summoned { slot, handle });
+        st.summoned = Some(Summoned { slot, handle, blip });
     }
     let paints = car.paints;
     g.after(600, move |g| {
@@ -657,9 +667,15 @@ fn capture_source(g: &Game<'_>, state: &Shared, slot: u8) -> Result<(u64, Paints
                         let paints = paint::capture(&vehicle)?;
                         return Ok((model, paints, s.handle));
                     }
+                    if let Some(blip) = s.blip {
+                        let _ = g.remove_blip(blip);
+                    }
                     state.borrow_mut().summoned = None;
                 }
                 Err(Error::EntityGone) => {
+                    if let Some(blip) = s.blip {
+                        let _ = g.remove_blip(blip);
+                    }
                     state.borrow_mut().summoned = None;
                 }
                 Err(e) => return Err(e),
@@ -681,7 +697,8 @@ fn release_stored(g: &Game<'_>, state: &Shared, slot: u8, handle: ScriptHandle) 
     let current = state.borrow().summoned;
     let tracking = current.map_or(true, |s| s.handle == handle);
     if tracking {
-        state.borrow_mut().summoned = Some(Summoned { slot, handle });
+        let blip = current.and_then(|s| s.blip);
+        state.borrow_mut().summoned = Some(Summoned { slot, handle, blip });
     }
     match delete_vehicle(g, handle) {
         Ok(()) => {
@@ -724,6 +741,9 @@ fn despawn_summoned(g: &Game<'_>, state: &Shared) -> Result<()> {
         return Ok(());
     };
     delete_vehicle(g, s.handle)?;
+    if let Some(blip) = s.blip {
+        let _ = g.remove_blip(blip);
+    }
     clear_if(state, s.handle);
     Ok(())
 }
@@ -773,6 +793,9 @@ pub fn cleanup(g: &Game<'_>, state: &Shared) {
     state.borrow_mut().swapping = None;
     let summoned = state.borrow_mut().summoned.take();
     if let Some(s) = summoned {
+        if let Some(blip) = s.blip {
+            let _ = g.remove_blip(blip);
+        }
         if let Err(e) = delete_vehicle(g, s.handle) {
             viper::log!("garage: could not remove the summoned car on unload: {e:?}");
         }

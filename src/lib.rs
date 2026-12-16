@@ -25,7 +25,6 @@ mod clothing;
 mod config;
 mod driveway;
 mod fast_travel;
-mod garage;
 mod indoor;
 mod indoor_sprint;
 mod paint;
@@ -41,7 +40,7 @@ use core::cell::RefCell;
 use viper::appearance::{Item, Outfit};
 use viper::button_prompt::{ButtonPrompt, PromptState};
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
-use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, Model, PadButton, Player, Result, Vec3};
+use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, PadButton, Player, Result, Vec3};
 
 use config::Config;
 use fast_travel::{
@@ -85,11 +84,8 @@ const SLEEP_NEAR_HOUSE: f32 = 30.0;
 const SLEEP_NEAR_BED: f32 = 3.0;
 /// How near a claimed house the player has to be, inside an interior, for its safe zone to apply.
 const SAFE_ZONE_RADIUS: f32 = 40.0;
+/// How near a claimed house the player has to be to record its bed.
 const DRIVEWAY_NEAR: f32 = 60.0;
-/// How long after summoning one car another may be summoned.
-const SUMMON_COOLDOWN_MS: u64 = 3000;
-const RESPAWN_RADIUS: f32 = 120.0;
-const LEAVE_RADIUS: f32 = 250.0;
 const CLEAR_NPC_RADIUS: f32 = 25.0;
 const CLEAR_NPC_MAX_DZ: f32 = 4.0;
 const SLEEP_HOURS: u32 = 8;
@@ -101,7 +97,6 @@ const PAGE_HOUSE: u32 = 2;
 const PAGE_WARDROBE: u32 = 3;
 const PAGE_CLOTHES: u32 = 4;
 const PAGE_HOTEL_TRAVEL: u32 = 5;
-const PAGE_GARAGE: u32 = 6;
 const PAGE_TRAVEL: u32 = 7;
 
 // Main page rows before the house list.
@@ -116,13 +111,12 @@ const ROW_SPRINT_INDOORS: usize = 7;
 const ROW_HOTEL_FT_TOGGLE: usize = 8;
 const ROW_PROMPTS: usize = 9;
 const ROW_BLIPS: usize = 10;
-const ROW_PARK: usize = 11;
-const ROW_BED: usize = 12;
-const ROW_ADD: usize = 13;
-const ROW_LOG: usize = 14;
-const ROW_TRAVEL: usize = 15;
-const ROW_PERSONAL: usize = 16;
-const ROW_HOUSES: usize = 17;
+const ROW_BED: usize = 11;
+const ROW_ADD: usize = 12;
+const ROW_LOG: usize = 13;
+const ROW_TRAVEL: usize = 14;
+const ROW_PERSONAL: usize = 15;
+const ROW_HOUSES: usize = 16;
 
 // House page rows.
 const H_CLAIM: usize = 0;
@@ -130,12 +124,11 @@ const H_GO: usize = 1;
 const H_WAYPOINT: usize = 2;
 const H_NOTE: usize = 3;
 const H_ICON: usize = 4;
-const H_GARAGE: usize = 5;
-const H_SET_LOBBY: usize = 6;
-const H_CLEAR_LOBBY: usize = 7;
-const H_CLEAR_BED: usize = 8;
-const H_SAFE: usize = 9;
-const H_REMOVE: usize = 10;
+const H_SET_LOBBY: usize = 5;
+const H_CLEAR_LOBBY: usize = 6;
+const H_CLEAR_BED: usize = 7;
+const H_SAFE: usize = 8;
+const H_REMOVE: usize = 9;
 
 // Hotel & Lobby Fast Travel subpage rows.
 const HT_CH4_SUITE: usize = 0;
@@ -171,17 +164,8 @@ struct State {
     listed_links: Vec<LobbyRoomLink>,
     /// The house whose page is open.
     open: Option<House>,
-    /// The cars listed when the garage page was built.
-    listed_cars: Vec<garage::Car>,
-    /// Blips on the map for the houses, with the area blip of each house's lot.
+    /// Blips on the map for the houses.
     blips: Vec<HouseBlip>,
-    /// Cars this mod put back for a house, so they can be taken away again on leaving, with the
-    /// blip that follows each one.
-    spawned_cars: Vec<(String, viper::ScriptHandle, Option<viper::Blip>)>,
-    /// Houses whose cars have already been put back this visit (so they are not respawned).
-    visited: Vec<(String, bool)>,
-    /// Timestamp (ms) of the last car summoned from a garage.
-    last_summon_ms: u64,
     /// Whether the Safehouses menu is currently open.
     menu_open: bool,
     /// Cached lobby <-> room links: the 30 ms tick reads them, and rebuilding them from the store
@@ -208,11 +192,7 @@ impl Default for State {
             listed_travel: Vec::new(),
             listed_links: Vec::new(),
             open: None,
-            listed_cars: Vec::new(),
             blips: Vec::new(),
-            spawned_cars: Vec::new(),
-            visited: Vec::new(),
-            last_summon_ms: 0,
             menu_open: false,
             links: None,
             links_dirty: true,
@@ -231,7 +211,7 @@ viper::register!(register);
 
 fn register(m: &mut Mod) {
     m.author("VIper").description(
-        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, driveway garages, and a personal 10-slot VIper Garage (Driveway & Garage faces)",
+        "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, and a personal 10-slot VIper Garage (Driveway & Garage faces)",
     );
     let state: Shared = Rc::new(RefCell::new(State::default()));
     let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
@@ -260,12 +240,6 @@ fn register(m: &mut Mod) {
             cfg.lobby_auto_prompt,
         );
         refresh_blips(g, &s);
-
-        let s_drive = s.clone();
-        g.every(2000, move |g| {
-            garage_tick(g, &s_drive);
-            Ok(Flow::Continue)
-        });
 
         let s_tick = s.clone();
         g.every(30, move |g| {
@@ -865,73 +839,7 @@ fn clear_interior_npcs(g: &Game) -> Result<u32> {
     Ok(removed)
 }
 
-/// Keeps the car the player is in for a claimed house, under `name`.
-///
-/// Parking the same car again updates its record instead of adding a second one, and two cars
-/// given the same name get separate records and separate spaces, so nothing is overwritten.
-fn park_car(g: &Game, house: &House, name: &str) -> Result<()> {
-    let me = g.player()?;
-    let vehicle = me.vehicle()?.ok_or(Error::Refused("get in the car you want to keep first"))?;
-    let kept = garage::cars(g, &house.id);
-    let model = vehicle.model()?.hash();
-    let at = vehicle.position()?;
-    let (id, space) = match garage::same_car(&kept, model, at) {
-        // The very same car, parked again: keep its record and its space, take the new name.
-        Some(existing) => (existing.id.clone(), existing.space),
-        None => {
-            let Some(space) = garage::free_space(&kept) else {
-                return Err(Error::Refused("this lot is full (16 spaces): forget a car first"));
-            };
-            (garage::unique_id(&kept, name), space)
-        }
-    };
-    let car = garage::capture(&vehicle, name, &id, space)?;
-    garage::save(g, &house.id, &car)?;
-    viper::log!(
-        "safehouses: kept {} for {} in space {}, model {:#x}, {} item(s)",
-        car.name,
-        house.name,
-        car.space + 1,
-        car.model,
-        car.items.len()
-    );
-    g.notify(&format!("{} kept at {} (space {})", car.name, house.name, car.space + 1))
-}
-
-/// Keeps the car the player is in for the nearest claimed house, asking for its name.
-fn park_here(g: &Game) -> Result<()> {
-    let me = g.player()?;
-    let car = me.vehicle()?.ok_or(Error::Refused("get in the car you want to keep first"))?;
-    let at = car.position()?;
-    let house = nearest_owned(g, at, DRIVEWAY_NEAR).ok_or(Error::Refused("no claimed safehouse within 60 m"))?;
-    let suggested = garage::model_name(g, car.model()?.hash()).unwrap_or_else(|| String::from("My car"));
-    g.ask_text("Name this car", &suggested, move |g, answer| {
-        let Some(name) = answer.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) else { return Ok(()) };
-        park_car(g, &house, &name)
-    })
-}
-
-/// Brings a kept car to the player.
-fn summon_car(g: &Game, s: &Shared, house: &House, car: &garage::Car) -> Result<()> {
-    let me = g.player()?;
-    if me.vehicle()?.is_some() {
-        return Err(Error::Refused("get out of the vehicle to summon a car"));
-    }
-    let now = g.now_ms();
-    if now.saturating_sub(s.borrow().last_summon_ms) < SUMMON_COOLDOWN_MS {
-        return Err(Error::Refused("wait a moment before summoning again"));
-    }
-    let at = me.ahead(5.0)?;
-    let spawned = g.spawn_vehicle(Model::from_hash(car.model), at, me.heading()?)?;
-    garage::apply_look(&spawned, car);
-    if let Ok(handle) = spawned.entity().handle() {
-        garage::reapply_look(g, handle, car.clone());
-    }
-    s.borrow_mut().last_summon_ms = now;
-    viper::log!("safehouses: summoned {} from {} to ({:.2}, {:.2}, {:.2})", car.name, house.name, at.x, at.y, at.z);
-    g.notify(&format!("{} brought over", car.name))
-}
-
+/// Records the bed position for the nearest claimed house.
 fn record_bed(g: &Game) -> Result<()> {
     let at = g.player()?.position()?;
     let house = nearest_owned(g, at, DRIVEWAY_NEAR).ok_or(Error::Refused("no claimed safehouse within 60 m"))?;
@@ -962,24 +870,13 @@ fn log_coordinates(g: &Game) -> Result<()> {
     for h in houses(g).iter().filter(|h| h.custom) {
         viper::log!("{} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), h.at.x, h.at.y, h.at.z);
     }
-    viper::log!("safehouses: ---- beds, lobbies and garages ----");
+    viper::log!("safehouses: ---- beds and lobbies ----");
     for h in houses(g) {
         if let Some(b) = bed(g, &h.id) {
             viper::log!("bed {} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), b.x, b.y, b.z);
         }
         if let Some(l) = fast_travel::custom_lobby(g, &h.id) {
             viper::log!("lobby {} {:.2} {:.2} {:.2}", h.name.replace(' ', "_"), l.x, l.y, l.z);
-        }
-        for c in garage::cars(g, &h.id) {
-            viper::log!(
-                "car {} {} {:.2} {:.2} {:.2} heading {:.3}",
-                h.name.replace(' ', "_"),
-                c.name.replace(' ', "_"),
-                c.at.x,
-                c.at.y,
-                c.at.z,
-                c.heading
-            );
         }
     }
     if let Ok(at) = g.player().and_then(|p| p.position()) {
@@ -1148,23 +1045,19 @@ fn fast_tick(g: &Game, s: &Shared) {
     }
 }
 
-// ---- blips and garage cars -------------------------------------------------------------------------
+// ---- blips ----------------------------------------------------------------------------------
 
-/// A house on the map: its marker, and the area blip drawn around its lot when it has cars.
+/// A house on the map: its marker.
 #[derive(Clone, Debug)]
 struct HouseBlip {
     house: String,
     marker: Blip,
-    lot: Option<Blip>,
 }
 
 fn clear_blips(g: &Game, s: &Shared) {
     let taken: Vec<HouseBlip> = s.borrow_mut().blips.drain(..).collect();
     for entry in taken {
         let _ = g.remove_blip(entry.marker);
-        if let Some(lot) = entry.lot {
-            let _ = g.remove_blip(lot);
-        }
     }
 }
 
@@ -1188,9 +1081,6 @@ fn refresh_blips(g: &Game, s: &Shared) {
         drop(st);
         for entry in gone {
             let _ = g.remove_blip(entry.marker);
-            if let Some(lot) = entry.lot {
-                let _ = g.remove_blip(lot);
-            }
         }
     }
     for h in &list {
@@ -1198,8 +1088,7 @@ fn refresh_blips(g: &Game, s: &Shared) {
     }
 }
 
-/// One house's blips: adds the marker if it has none, re-dresses it, and adds or drops the lot's
-/// area blip to match whether the house has cars.
+/// One house's blip: adds the marker if it has none, and re-dresses it.
 fn update_blip(g: &Game, s: &Shared, h: &House) {
     if !s.borrow().cfg.map_blips {
         return;
@@ -1223,124 +1112,11 @@ fn update_blip(g: &Game, s: &Shared, h: &House) {
         },
     };
     blips::dress(g, h, marker, icon);
-    let lot = match existing.as_ref().and_then(|b| b.lot) {
-        Some(lot) if g.blip_exists(lot) => Some(lot),
-        _ => None,
-    };
-    let lot = if blips::wants_lot_blip(g, h) {
-        match lot {
-            Some(lot) => {
-                let _ = g.set_blip_name(lot, &format!("{} garage", h.name));
-                Some(lot)
-            }
-            None => match g.add_radius_blip(BlipType::RADIUS, h.at, blips::lot_radius()) {
-                Ok(b) => {
-                    let _ = g.set_blip_name(b, &format!("{} garage", h.name));
-                    Some(b)
-                }
-                Err(e) => {
-                    viper::log!("safehouses: no garage blip for {}: {e:?}", h.name);
-                    None
-                }
-            },
-        }
-    } else {
-        if let Some(lot) = lot {
-            let _ = g.remove_blip(lot);
-        }
-        None
-    };
     let mut st = s.borrow_mut();
     match st.blips.iter_mut().find(|b| b.house == h.id) {
-        Some(entry) => {
-            entry.marker = marker;
-            entry.lot = lot;
-        }
-        None => st.blips.push(HouseBlip { house: h.id.clone(), marker, lot }),
+        Some(entry) => entry.marker = marker,
+        None => st.blips.push(HouseBlip { house: h.id.clone(), marker }),
     }
-}
-
-/// Keeps the cars a house's lot holds: puts any that are missing back in their own space, and takes
-/// them away again once the player is far from the house.
-///
-/// A car comes back in its space rather than where it was left, so two cars of the same house never
-/// land on top of each other.
-fn garage_tick(g: &Game, s: &Shared) {
-    let Ok(me) = g.player() else { return };
-    let Ok(here) = me.position() else { return };
-    // One world query per pass, not one per car: a car is only put back within RESPAWN_RADIUS.
-    let around: Vec<Vec3> = g
-        .nearby_vehicles(RESPAWN_RADIUS + 10.0)
-        .map(|vs| vs.iter().filter_map(|v| v.position().ok()).collect())
-        .unwrap_or_default();
-    let mine = me.vehicle().ok().flatten().and_then(|v| v.position().ok());
-    for h in houses(g).into_iter().filter(|h| owned(g, &h.id)) {
-        let cars = garage::cars(g, &h.id);
-        if cars.is_empty() {
-            continue;
-        }
-        if here.distance(h.at) > LEAVE_RADIUS {
-            // Far from the house: the cars this mod put out are taken away again.
-            remove_spawned(g, s, &h.id);
-            s.borrow_mut().visited.retain(|(id, _)| id != &h.id);
-            continue;
-        }
-        if s.borrow().visited.iter().any(|(id, v)| id == &h.id && *v) {
-            continue;
-        }
-        let mut all_back = true;
-        for car in &cars {
-            let (spot, _) = garage::space_spot(h.at, car.space);
-            if here.distance(spot) > RESPAWN_RADIUS {
-                continue;
-            }
-            let occupied = around.iter().any(|p| p.distance(spot) < 4.0)
-                || mine.is_some_and(|p| p.distance(spot) < 4.0);
-            if occupied {
-                continue;
-            }
-            match garage::restore(g, car, h.at) {
-                Ok(vehicle) => {
-                    viper::log!("safehouses: {} back at {} in space {}", car.name, h.name, car.space + 1);
-                    if let Ok(handle) = vehicle.entity().handle() {
-                        garage::reapply_look(g, handle, car.clone());
-                        // A blip that follows the car, so it can be found on the map.
-                        let blip = if s.borrow().cfg.map_blips {
-                            blips::blip_for_car(g, &h, car, &vehicle)
-                        } else {
-                            None
-                        };
-                        s.borrow_mut().spawned_cars.push((h.id.clone(), handle, blip));
-                    }
-                }
-                Err(Error::ModelStreaming) => all_back = false,
-                Err(e) => {
-                    viper::log!("safehouses: {} not put back at {}: {e:?}", car.name, h.name);
-                }
-            }
-        }
-        if all_back {
-            s.borrow_mut().visited.push((h.id.clone(), true));
-        }
-    }
-}
-
-/// Takes away the cars this mod put back for `house_id`, and the blips that followed them.
-fn remove_spawned(g: &Game, s: &Shared, house_id: &str) {
-    let (mine, keep): (Vec<(String, viper::ScriptHandle, Option<Blip>)>, Vec<(String, viper::ScriptHandle, Option<Blip>)>) = s
-        .borrow_mut()
-        .spawned_cars
-        .drain(..)
-        .partition(|(id, _, _)| id == house_id);
-    for (_, handle, blip) in mine {
-        if let Some(vehicle) = g.vehicle_from_handle(handle) {
-            let _ = vehicle.delete();
-        }
-        if let Some(blip) = blip {
-            let _ = g.remove_blip(blip);
-        }
-    }
-    s.borrow_mut().spawned_cars = keep;
 }
 
 // ---- menu --------------------------------------------------------------------------------------
@@ -1396,10 +1172,9 @@ impl SafeMenu {
             Row::toggle("Lobby & Elevator Prompts [E]", cfg.lobby_auto_prompt)
                 .description("Show [E] / D-Pad Right warp prompts at Ch.4 Hotel elevators, Suite 701, and linked lobbies"),
             Row::toggle("Map blips for claimed houses", cfg.map_blips),
-            Row::action("Park this car here").description("Keeps the car you're in on this spot of the nearest claimed house"),
             Row::action("Record the bed here").description("Stand at the bed of a claimed house"),
             Row::action("Add this spot as a safehouse").description("For houses not in the list; claim it after"),
-            Row::action("Log coordinates").description("Writes custom houses, beds, lobbies and driveways to viper.log"),
+            Row::action("Log coordinates").description("Writes custom houses, beds and lobbies to viper.log"),
             Row::submenu("Travel")
                 .detail(match claimed_count {
                     0 => String::from("none claimed"),
@@ -1408,7 +1183,7 @@ impl SafeMenu {
                 .description("Jump to any claimed safehouse, nearest first"),
             Row::submenu("VIper Garage")
                 .detail(personal::detail(g, &self.pg))
-                .description("Personal 10-slot garage: Driveway face at your claimed safehouse, Garage face at a recorded indoor spot"),
+                .description("Your 10-slot garage: Driveway face at your claimed safehouse, Garage face at a recorded indoor spot"),
         ];
         for h in &list {
             let dist = here.map_or(String::new(), |p| format!("{:.1} km", h.at.distance(p) / 1000.0));
@@ -1491,19 +1266,15 @@ impl SafeMenu {
 
     fn house_page(&self, g: &Game, h: &House) -> Page {
         let has_lobby = fast_travel::custom_lobby(g, &h.id).is_some();
-        let kept = garage::cars(g, &h.id);
         let kind = blips::kind(h);
         let mut rows = alloc::vec![
             Row::toggle("Claimed", owned(g, &h.id))
                 .detail(kind.label())
-                .description("Free: a claimed house gets a blip, sleep & save and a garage"),
+                .description("Free: a claimed house gets a blip, sleep & save and a safe zone"),
             Row::action("Go there"),
             Row::action("Set waypoint"),
             Row::action("Note").detail(note_detail(g, &h.id)).description("Your own reminder for this house, shown here and in the house list"),
             Row::action("Map icon").detail(icon_label(g, &h.id)).description("Pick the icon this house's map blip shows"),
-            Row::submenu("Garage")
-                .detail(if kept.is_empty() { "empty".to_string() } else { format!("{} car(s)", kept.len()) })
-                .description("Keep the car you're in here, or bring one of them over"),
             Row::action("Link lobby entrance here")
                 .detail(if has_lobby { "linked" } else { "none" })
                 .description("Pair your current spot as this safehouse's ground-floor lobby for instant Lobby <-> Room warps"),
@@ -1517,31 +1288,6 @@ impl SafeMenu {
         }
         self.state.borrow_mut().open = Some(h.clone());
         Page::new(PAGE_HOUSE, h.name.clone(), rows)
-    }
-
-    fn garage_page(&self, g: &Game, h: &House) -> Page {
-        let kept = garage::cars(g, &h.id);
-        let mut rows: Vec<Row> = alloc::vec![Row::action("Keep the car you're in")
-            .detail(if kept.len() >= garage::BAYS { "all 16 spaces taken" } else { "name it" })
-            .description("The car you're driving gets a space of this house's lot, under the name you give it")];
-        for car in &kept {
-            let model = garage::model_name(g, car.model);
-            rows.push(
-                Row::action(format!("Bring {}", car.name))
-                    .detail(car.detail(model.as_deref()))
-                    .description("Bring this car to you (get out of any vehicle first)"),
-            );
-            rows.push(
-                Row::action(format!("Forget {}", car.name))
-                    .detail(format!("space {}", car.space + 1))
-                    .description("Remove this car from the garage; its space is freed"),
-            );
-        }
-        if kept.is_empty() {
-            rows.push(Row::action("Nothing kept here yet").description("Drive a car to this house and keep it"));
-        }
-        self.state.borrow_mut().listed_cars = kept;
-        Page::new(PAGE_GARAGE, format!("Garage: {}", h.name), rows)
     }
 
     fn wardrobe_page(&self, g: &Game) -> Page {
@@ -1701,10 +1447,6 @@ impl MenuHandler for SafeMenu {
                 }
                 ROW_HOTEL_TRAVEL => {
                     menu.push(self.hotel_travel_page(g));
-                }
-                ROW_PARK => {
-                    menu.close();
-                    park_here(g)?;
                 }
                 ROW_BED => record_bed(g)?,
                 ROW_ADD => {
@@ -1922,9 +1664,6 @@ impl MenuHandler for SafeMenu {
                             page.set_rows(p.rows);
                         }
                     }
-                    H_GARAGE => {
-                        menu.push(self.garage_page(g, &h));
-                    }
                     H_CLEAR_BED => {
                         g.store().remove(&format!("bed.{}", h.id));
                         let p = self.house_page(g, &h);
@@ -1933,7 +1672,6 @@ impl MenuHandler for SafeMenu {
                         }
                     }
                     H_REMOVE if h.custom => {
-                        garage::clear(g, &h.id);
                         for k in ["house", "owned", "bed", "lobby", "note", "blip", "safe"] {
                             g.store().remove(&format!("{k}.{}", h.id));
                         }
@@ -1943,38 +1681,6 @@ impl MenuHandler for SafeMenu {
                         g.notify(&format!("{} removed", h.name))?;
                     }
                     _ => {}
-                }
-            }
-            Event::Selected { page: PAGE_GARAGE, row } => {
-                let Some(h) = self.state.borrow().open.clone() else { return Ok(()) };
-                if row == 0 {
-                    // Keep the car the player is in, under a name they type.
-                    let me = g.player()?;
-                    let car = me.vehicle()?.ok_or(Error::Refused("get in the car you want to keep first"))?;
-                    let kept = garage::cars(g, &h.id);
-                    if kept.len() >= garage::BAYS {
-                        return Err(Error::Refused("this lot is full (16 spaces): forget a car first"));
-                    }
-                    let suggested = garage::model_name(g, car.model()?.hash()).unwrap_or_else(|| String::from("My car"));
-                    let house = h.clone();
-                    return g.ask_text("Name this car", &suggested, move |g, answer| {
-                        let Some(name) = answer.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()) else { return Ok(()) };
-                        park_car(g, &house, &name)
-                    });
-                }
-                // Two rows per kept car: bring it, then forget it.
-                let index = (row - 1) / 2;
-                let forget = (row - 1) % 2 == 1;
-                let Some(car) = self.state.borrow().listed_cars.get(index).cloned() else { return Ok(()) };
-                if forget {
-                    garage::forget(g, &h.id, &car.id)?;
-                    g.notify(&format!("{} forgotten", car.name))?;
-                } else {
-                    summon_car(g, &self.state, &h, &car)?;
-                }
-                let p = self.garage_page(g, &h);
-                if let Some(page) = menu.page_mut() {
-                    page.set_rows(p.rows);
                 }
             }
             Event::Selected { page, row }
@@ -2036,12 +1742,6 @@ mod tests {
         }
         assert_eq!(seen.len(), kinds.len());
         assert_ne!(blips::menu_detail(blips::Kind::Motel, true), blips::menu_detail(blips::Kind::Motel, false));
-    }
-
-    #[test]
-    fn the_lot_blip_is_wider_than_the_lot() {
-        // The area drawn around a house has to cover its ring of spaces and a car standing in one.
-        assert!(blips::lot_radius() > 15.0 + 2.0);
     }
 
     #[test]

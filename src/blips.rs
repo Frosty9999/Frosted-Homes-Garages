@@ -14,7 +14,6 @@ use alloc::string::String;
 
 use viper::{Blip, BlipType, Game};
 
-use crate::garage::{self, Car};
 use crate::{owned, House};
 
 /// What kind of place a house is, as the map shows it.
@@ -76,10 +75,11 @@ pub fn kind(h: &House) -> Kind {
     }
 }
 
-/// Puts a blip on the car `vehicle`, saying which car of which house it is.
-pub fn blip_for_car(g: &Game<'_>, house: &House, car: &Car, vehicle: &viper::Vehicle<'_>) -> Option<Blip> {
+/// Puts a blip on the car `vehicle`, naming it `name` (a personal garage's summoned car, so it
+/// can be found on the map).
+pub fn blip_for_vehicle(g: &Game<'_>, name: &str, vehicle: &viper::Vehicle<'_>) -> Option<Blip> {
     let blip = g.add_blip_on_vehicle(BlipType::CAR, vehicle).ok()?;
-    let _ = g.set_blip_name(blip, &alloc::format!("{} · {}", car.name, house.name));
+    let _ = g.set_blip_name(blip, name);
     Some(blip)
 }
 
@@ -118,18 +118,8 @@ pub fn dress(g: &Game<'_>, h: &House, blip: Blip, icon: Option<(BlipType, bool)>
     }
 }
 
-/// The radius of the area drawn around a house's lot: the lot's ring plus room for a car.
-pub fn lot_radius() -> f32 {
-    15.0 + 8.0
-}
-
 /// A label for a house's row in the menu, e.g. "motel · yours".
 pub fn menu_detail(kind: Kind, claimed: bool) -> String {
     let owner = if claimed { "yours" } else { "not claimed" };
     alloc::format!("{} · {owner}", kind.label())
-}
-
-/// Whether a house's lot should have an area blip: only a claimed house with cars in it.
-pub fn wants_lot_blip(g: &Game<'_>, h: &House) -> bool {
-    owned(g, &h.id) && !garage::cars(g, &h.id).is_empty()
 }
