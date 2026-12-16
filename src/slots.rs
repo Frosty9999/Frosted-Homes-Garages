@@ -188,9 +188,9 @@ mod tests {
             "",
             "v1",
             "v1 zzz 1 2 3 name",
-            "v1 abc 1 2 3",
+            "v1 abc 1 2",
             "v1 abc zz - - name",
-            "v1 abc 1 - - name",
+            "v1 abc - - -",
             "abc 1 - - - name",
         ] {
             assert!(decode(0, value).is_none(), "{value:?} should not decode");

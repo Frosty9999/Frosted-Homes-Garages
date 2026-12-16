@@ -234,6 +234,7 @@ fn register(m: &mut Mod) {
         "Claim safehouses, motels, houses & Ch.4 Hotel Suite 701: sprint indoors, instant lobby <-> room fast travel, sleep & save, wardrobe, heal/refill, NPC clearing, driveway garages, and a personal 10-slot VIper Garage (Driveway & Garage faces)",
     );
     let state: Shared = Rc::new(RefCell::new(State::default()));
+    let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
 
     let s = state.clone();
     m.on_start(move |g| {
@@ -324,7 +325,6 @@ fn register(m: &mut Mod) {
     }
 
     // The standardized mod menu: the launcher assigns the player a free F5-F12 key for it.
-    let pg: personal::Shared = Rc::new(RefCell::new(personal::State::default()));
     m.mod_menu(SafeMenu { state: state.clone(), pg: pg.clone() });
 
     // Read-only lookup for other mods (e.g. VIper Garage's Driveway face): the nearest

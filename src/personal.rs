@@ -28,6 +28,7 @@ use viper::{Error, Flow, Game, Model, Result, ScriptHandle, Vec3};
 use crate::driveway;
 use crate::indoor;
 use crate::paint::{self, Paints};
+use crate::slots;
 use crate::slots::{SlotCar, SLOTS};
 
 /// How long Retrieve waits for a car's model hash to stream in before giving up.
