@@ -639,7 +639,8 @@ fn finish_retrieve(g: &Game<'_>, state: &Shared, slot: u8, face: Face) -> Result
 }
 
 /// Stores the selected summoned car (or the car the player is driving), asks its name, writes the
-/// slot data, then removes the car entity so only data remains.
+/// slot data, then removes the car entity so only data remains — except the first car a garage
+/// takes: it stays displayed (the face always shows one car).
 fn store(g: &Game<'_>, state: &Shared) -> Result<()> {
     let selected = state.borrow().selected;
     let (model, paints, handle) = capture_source(g, state, selected)?;
@@ -650,8 +651,25 @@ fn store(g: &Game<'_>, state: &Shared) -> Result<()> {
             return Ok(());
         };
         let car = SlotCar { model, name, paints };
+        // The face always shows one car: the first car the garage takes is kept (not removed),
+        // tracked like a summoned car so it stays in the area.
+        let first = (0..SLOTS as u8).all(|i| slots::load(g, i).is_none());
         slots::save(g, selected, &car)?;
-        release_stored(g, &shared, selected, handle)?;
+        if first {
+            let blip = match g.entity_from_handle(handle) {
+                Ok(entity) => entity.as_vehicle().and_then(|vehicle| {
+                    crate::blips::blip_for_vehicle(
+                        g,
+                        &format!("{} · personal garage", car.name),
+                        &vehicle,
+                    )
+                }),
+                Err(_) => None,
+            };
+            shared.borrow_mut().summoned = Some(Summoned { slot: selected, handle, blip });
+        } else {
+            release_stored(g, &shared, selected, handle)?;
+        }
         g.notify(&format!("{} stored in slot {}", car.name, selected as usize + 1))?;
         Ok(())
     })
