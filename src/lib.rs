@@ -21,6 +21,24 @@
 
 extern crate alloc;
 
+/// The freestanding DLL links with `/NODEFAULTLIB`, so the C runtime's `strlen` is not available,
+/// but the alloc crate's `CString::from_raw` references it. Provide the symbol here so the DLL
+/// links instead of failing on an undefined `strlen`. The signature matches what the standard
+/// library expects (`unsafe extern "C" fn(*const i8) -> usize`) so the runtime-symbol lint is quiet.
+#[no_mangle]
+pub unsafe extern "C" fn strlen(s: *const i8) -> usize {
+    let mut n = 0usize;
+    let mut p = s;
+    loop {
+        if *p == 0 {
+            break;
+        }
+        p = p.add(1);
+        n += 1;
+    }
+    n
+}
+
 mod blips;
 mod clothing;
 mod config;
@@ -39,7 +57,7 @@ use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use viper::appearance::{Item, Outfit};
-use viper::button_prompt::{ButtonPrompt, PromptState};
+use viper::button_prompt::ButtonPrompt;
 use viper::menu::{Event, Menu, MenuHandler, Page, Row};
 use viper::{Args, Blip, BlipType, Error, Flow, Game, Key, Mod, PadButton, Player, Result, Vec3};
 
@@ -62,6 +80,15 @@ pub(crate) fn menu_cell(text: &str) -> String {
         clipped.push('…');
     }
     clipped
+}
+
+/// Whether a menu is up right now — this mod's or another mod's — so the shared prompt is taken
+/// down instead of offered over one, and this mod's menu action stays out of one. VIper's own
+/// bus flag (`any_menu_blocking`) is the only check that spans every mod; the mod-local
+/// `menu_open` flag only ever knew about this mod's own menu, so a prompt could be offered, or
+/// its action could fire, on top of another mod's menu and smash the two together.
+pub(crate) fn any_menu_up(g: &Game) -> bool {
+    viper_rt::bus::any_menu_blocking(g.now_ms()) || g.text_prompt_open()
 }
 
 /// Interiors the game has for safehouses, motels and houses (interior position, not the door).
@@ -312,19 +339,19 @@ fn register(m: &mut Mod) {
     m.button_prompt(
         ButtonPrompt::new(PROMPT_CONTEXT, PadButton::Right, Key::E).priority(60),
         move |g| {
+            // A menu of any mod (or a text prompt) is up: the keyboard belongs to it, so this
+            // action stays out of it instead of firing on top of it.
+            if any_menu_up(g) {
+                return Ok(());
+            }
             let offered_current = s_interact.borrow().offered_current_house.is_some();
-            if s_interact.borrow().menu_open {
-                return Ok(());
-            }
-            let label = if offered_current { "Current Safehouse" } else { "Fast travel" };
-            if g.offer_prompt(PROMPT_CONTEXT, label)? != PromptState::Shown {
-                return Ok(());
-            }
             if offered_current {
-                if current_safehouse(g).is_none() {
-                    return Ok(());
-                }
+                let Some(house) = current_safehouse(g) else { return Ok(()); };
+                s_interact.borrow_mut().offered_current_house = Some(house.clone());
                 s_interact.borrow_mut().current_prompt_open_at = Some(g.now_ms());
+                // The prompt is already shown and held by this mod, so don't re-offer it: that
+                // would claim the button and key from another mod's prompt and fire that one's
+                // action on the same press, smashing the two menus together.
                 g.withdraw_prompt(PROMPT_CONTEXT);
                 let _ = g.open_menu();
             } else {

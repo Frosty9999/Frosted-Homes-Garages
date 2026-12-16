@@ -17,6 +17,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "viper-frosted-homes-garages"
+version = "0.6.10"
+dependencies = [
+ "viper",
+ "viper-rt",
+]
+
+[[package]]
 name = "viper-layout"
 version = "0.2.27-beta.1"
 source = "git+https://github.com/viper-community/viper?rev=b871b44ae27c0c0a2e2ed24bb65849f8659314b4#b871b44ae27c0c0a2e2ed24bb65849f8659314b4"
@@ -28,12 +36,4 @@ source = "git+https://github.com/viper-community/viper?rev=b871b44ae27c0c0a2e2ed
 dependencies = [
  "libm",
  "viper-layout",
-]
-
-[[package]]
-name = "viper-frosted-homes-garages"
-version = "0.6.10"
-dependencies = [
- "viper",
- "viper-rt",
 ]
