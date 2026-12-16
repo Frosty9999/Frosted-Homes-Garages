@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.6.11
+
+- **Fix: a garage car is never put out twice.** Driving a slot's car off its spot — even when you stay inside the 150 m lot radius — now marks that slot **In Use** at once, instead of leaving the car as an untracked preview that re-selecting the slot then duplicated. Picking an In Use slot brings that same car back to the lot.
+- **Change: a car you drive away keeps its slot.** It is no longer removed from its saved slot and "released"; it keeps its slot, its map blip and its paints, and only picking another slot takes it back in first. One car is ever out, and a slot is never shown twice.
+- **Hardening:** if the game takes a car's handle back while the car is still out, the slot keeps its In Use record and finds that car again by model where it was last seen; a spawn is skipped whenever the same car is already standing in the lot, and reloading the mod no longer deletes a car you are using.
+
 ## v0.6.10
 
 - **Fix menu text collisions:** shorten menu labels and compact right-column values to fit VIper 0.3.12's fixed menu columns; truncate player-defined names safely, and use concise titles and actions throughout safehouse, travel, wardrobe, and garage pages.
