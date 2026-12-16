@@ -71,5 +71,3 @@ GPL-3.0-or-later. See `LICENSE`.
 ## Credits
 
 - **ZeOliphant96** (`@zeoliphant21`, [Discord](https://discord.com/users/332534181823512576)) — original Safehouse Mod request & playtesting
-
-VIper proof-of-ownership code grant user uGotFrost all permissions (0e783bec1828)
