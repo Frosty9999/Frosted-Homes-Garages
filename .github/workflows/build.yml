@@ -1,15 +1,11 @@
 # Builds this mod with the VIper reusable workflow (pinned by commit) and, on main, attests the
 # DLL. Do not edit: the marketplace publishes only releases whose .github/ matches the template
 # byte for byte, and changes here need a review from the VIper maintainers (CODEOWNERS).
-#
-# Fork-local change: this runs on pull requests only. On a push to main, the reusable workflow's
-# `attest` job fails with "Feature not available for user-owned private repositories" while this
-# fork is a private repository under a personal account. Pushes to main are built and published by
-# build-release.yml instead. Make the repository public and restore this file from the template
-# to attest again.
 name: Build
 
 on:
+  push:
+    branches: [main]
   pull_request:
 
 permissions: {}
