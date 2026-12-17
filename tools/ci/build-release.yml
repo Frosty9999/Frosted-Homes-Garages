@@ -1,5 +1,12 @@
-# Builds and publishes a separate downloadable prerelease for every successful main build.
-# This fork-local workflow is not part of the VIper template; keep build.yml unchanged.
+# PARKED - not a running workflow. GitHub only reads .github/workflows/, and the VIper
+# marketplace only publishes a mod whose .github/ matches templates/mod-repo/ byte for byte,
+# so this file must stay outside .github/ for CI publishing to work. The store builds and
+# attests the DLL itself now, so nothing here is needed to ship a release.
+#
+# What it used to do: build the release DLL and publish a GitHub prerelease with a
+# hand-install ZIP (DLL + launcher UI + viper-mod.toml + SHA256SUMS + install notes).
+# To bring that side channel back, copy this file to .github/workflows/ and get a VIper
+# maintainer's approval for the extra file.
 name: Build and publish release
 
 on:

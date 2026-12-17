@@ -41,15 +41,33 @@ The DLL is `target/x86_64-pc-windows-msvc/release/viper_frosted_homes_garages.dl
 
 ## Releasing
 
-Bump `version` in `Cargo.toml`, add a matching `## v<version>` section to `CHANGELOG.md`, and
-update `Cargo.lock`. Each successful build on `main` creates a uniquely tagged GitHub prerelease
-with notes from that changelog section and the DLL, `viper-mod.toml`, launcher UI, install ZIP, and
-SHA-256 checksums. GitHub prereleases do not automatically register a mod in the VIper installer.
-The catalog currently lists upstream Safehouses under `safehouses`; this mod's new ID must be
-approved through VIper's [mod upload flow](https://viper-mods.com/upload) before it appears as a
-separate installer entry. Marketplace auto-publishing also requires the official template workflow
-and `CODEOWNERS` unchanged; see
-[VIper's mod repository guide](https://github.com/viper-community/viper/blob/v0.3.12/docs/mod-repos.md).
+The store builds and publishes from GitHub — nobody uploads a DLL by hand once the repository is
+enrolled. See [VIper's mod repository guide](https://github.com/viper-community/viper/blob/v0.3.12/docs/mod-repos.md)
+for the full spec.
+
+1. Bump `version` in `Cargo.toml`, add a matching `## v<version>` section to `CHANGELOG.md`, and
+   update `Cargo.lock` (CI builds with `--locked`, so a stale lock fails the build).
+2. Open a pull request and merge it once the build passes. `main` in the store's repository takes
+   changes only through pull requests with code-owner review.
+3. The marketplace checks `main` every few minutes. When the version went up it fetches the build
+   artifact and its Sigstore attestation, checks the PE file, the changelog section,
+   `viper-mod.toml`, and scans the source. A clean release publishes at once; anything the scan
+   flags is held for a maintainer to approve, with the findings shown to the author.
+
+A pre-release version such as `0.6.14-beta.1` publishes beside the release as the mod's beta, which
+only players who turned on *Get beta versions* receive.
+
+`.github/` and `CODEOWNERS` must match `templates/mod-repo/` **byte for byte, with no extra files** —
+the publisher refuses a repository that changed that directory, which is why `tools/ci/build-release.yml`
+is parked outside `.github/`. The metadata `name` and `description` seed the store entry when a mod is
+first listed; later releases keep whatever the store shows, so renaming or rewording the listing goes
+through a VIper maintainer.
+
+Until this repository is forked into the `viper-mods` organization as `mod-frosted-homes-garages`
+by the [upload flow](https://viper-mods.com/upload), releases reach the store through the manual
+suggestion upload instead: build with `cargo build --release --locked`, run the strict PE check, and
+`POST` the DLL to `https://viper-mods.com/suggestions` as an update to `frosted-homes-garages` with
+the store's own developer token.
 
 For a manual install, copy the DLL and its matching `.ui.html` into VIper's `mods` folder. Remove
 older `frosted_homes_garages.dll` or `viper_safehouses.dll` copies first to avoid duplicate versions.
@@ -58,11 +76,6 @@ To migrate an existing install, copy the contents of `mods/viper-safehouses/` in
 from the fork or `mods/viper_safehouses.toml` from upstream) to
 `mods/viper_frosted_homes_garages.toml` if present. Keep the old files as backups until the new
 install has loaded your houses and settings.
-
-`.github/workflows/build.yml` and `CODEOWNERS` come from the VIper template and must remain
-byte-for-byte unchanged. `build-release.yml` is this fork's release workflow. The metadata `name`
-seeds the store entry when it is first listed; changing it here does not automatically rename the
-existing marketplace listing.
 
 ## License
 
