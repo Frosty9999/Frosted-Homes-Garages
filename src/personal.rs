@@ -19,6 +19,10 @@
 //!   slots replaces the car there.
 //! - **Garage face** ([`crate::indoor`]): an indoor spot the player records with *Set garage
 //!   location here*.
+//!
+//! All state goes through one `RefCell`. In Rust 2021 a borrow written in an `if let` or `match`
+//! head stays alive through the whole branch, so a call below it that borrows the state again
+//! aborts the mod (`RefCell already borrowed`). Read the value into a local first, then branch.
 
 use alloc::format;
 use alloc::rc::Rc;
@@ -146,7 +150,8 @@ pub fn face_page(g: &Game<'_>, state: &Shared, face: Face) -> Result<Page> {
         Some(c) => crate::menu_cell(&c.name),
         None => String::from("Choose vehicle"),
     };
-    let picker_detail = match state.borrow().shown.filter(|s| s.slot == selected) {
+    let shown_here = state.borrow().shown.filter(|s| s.slot == selected);
+    let picker_detail = match shown_here {
         Some(s) if s.in_use => format!("{count}/{SLOTS} · in use"),
         Some(_) => format!("{count}/{SLOTS} · in lot"),
         None => format!("{count}/{SLOTS} stored"),
@@ -379,7 +384,10 @@ pub fn selected(g: &Game<'_>, menu: &mut Menu, state: &Shared, page: u32, row: u
             } else if let Some(target) = occupied.get(row).copied() {
                 let previous = state.borrow().selected;
                 let face = state.borrow().face;
-                if let Some(out) = state.borrow().shown.filter(|s| s.slot == target) {
+                // Read the copy first: a borrow held by an `if let` or `match` head stays alive
+                // through the whole if/else chain, and the calls below borrow the state again.
+                let shown = state.borrow().shown;
+                if let Some(out) = shown.filter(|s| s.slot == target) {
                     // That car is already out, maybe driven off. The same car comes back to the
                     // lot; a second copy of it is never put on the ground.
                     state.borrow_mut().selected = target;
@@ -438,7 +446,8 @@ fn normalized_selection(g: &Game<'_>, state: &Shared) -> u8 {
 fn sync(g: &Game<'_>, state: &Shared) -> Result<()> {
     let selected = normalized_selection(g, state);
     let face = state.borrow().face;
-    if let Some(s) = state.borrow().shown {
+    let shown = state.borrow().shown;
+    if let Some(s) = shown {
         if g.entity_from_handle(s.handle).is_err() {
             forget_tracking(g, state, s);
         } else if s.slot == selected {

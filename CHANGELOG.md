@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.6.12
+
+- **Fix: picking another vehicle no longer freezes the game and crashes it.** v0.6.11 read the "car out" record inside an `if let`/`match` head, which keeps the state locked for the whole branch; applying the new pick then locked it again and the mod aborted with `RefCell already borrowed` the moment a second slot was chosen. The record is copied out first now, and every other state read in the mod was checked against the same rule.
+
 ## v0.6.11
 
 - **Fix: a garage car is never put out twice.** Driving a slot's car off its spot — even when you stay inside the 150 m lot radius — now marks that slot **In Use** at once, instead of leaving the car as an untracked preview that re-selecting the slot then duplicated. Picking an In Use slot brings that same car back to the lot.

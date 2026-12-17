@@ -1815,7 +1815,8 @@ impl MenuHandler for SafeMenu {
                     }
                     // A slot heading does nothing; the last row restores what was worn.
                     None if row + 1 == self.state.borrow().wardrobe_rows.len() => {
-                        if let Some(before) = self.state.borrow().wardrobe_before {
+                        let st = self.state.borrow();
+                        if let Some(before) = st.wardrobe_before.as_ref() {
                             let me = g.player()?;
                             before.apply(g, &me, move |g, r| match r {
                                 Ok(()) => g.notify("Put everything back"),
