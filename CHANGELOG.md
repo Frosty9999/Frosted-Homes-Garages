@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.6.13
+
+- **Fix: a stored car keeps its full name.** The garage slot record split into one field too many, so a car named "Blue Banshee" came back as "Blue" and a line missing its name field read as valid. Names with spaces now survive a save and reload, and a truncated record is ignored instead of half-loaded.
+- **Cleanup:** removed the dead driveway spot helper and an unused argument it left behind, so the build is warning-free again.
+
 ## v0.6.12
 
 - **Fix: picking another vehicle no longer freezes the game and crashes it.** v0.6.11 read the "car out" record inside an `if let`/`match` head, which keeps the state locked for the whole branch; applying the new pick then locked it again and the mod aborted with `RefCell already borrowed` the moment a second slot was chosen. The record is copied out first now, and every other state read in the mod was checked against the same rule.

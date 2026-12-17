@@ -491,6 +491,9 @@ fn forget_tracking(g: &Game<'_>, state: &Shared, gone: Shown) {
 }
 
 /// Where the face's lot puts its cars, and which way they stand.
+///
+/// Every slot of a face shares this one place, because only one car is out at a time: selecting a
+/// different slot takes back the car that is out instead of being given a place of its own.
 fn lot_spot(g: &Game<'_>, face: Face) -> Result<(Vec3, f32)> {
     match face {
         Face::Driveway => {
@@ -504,13 +507,13 @@ fn lot_spot(g: &Game<'_>, face: Face) -> Result<(Vec3, f32)> {
             };
             // A recorded driveway outside is the player's own position, which sits above the road;
             // drop it onto the ground. Inside an interior the floor is already under it.
-            let at = if spot.interior == 0 { driveway::on_ground(g, spot.at) } else { spot.at };
+            let at = if spot.interior == 0 { driveway::on_ground(spot.at) } else { spot.at };
             Ok((at, spot.heading))
         }
         Face::Garage => match indoor::load(g) {
             Some(location) => {
                 // An older record kept the ped's origin; make sure the car rests on the floor.
-                Ok((driveway::on_ground(g, location.at), location.heading))
+                Ok((driveway::on_ground(location.at), location.heading))
             }
             None => Err(Error::Refused(
                 "no garage location recorded (stand indoors and use Set garage location here)",
@@ -908,7 +911,7 @@ fn record_garage_location(g: &Game<'_>, state: &Shared) -> Result<()> {
         return Err(Error::Refused("stand inside an interior to set the garage location"));
     };
     // The ped's position is above the floor, so drop it onto the floor under the player.
-    let at = driveway::on_ground(g, me.position()?);
+    let at = driveway::on_ground(me.position()?);
     let heading = me.heading()?;
     let location = indoor::Location { at, heading, interior };
     indoor::save(g, &location)?;

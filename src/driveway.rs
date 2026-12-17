@@ -91,14 +91,6 @@ pub fn clear(g: &Game<'_>, house_id: &str) {
     g.store().remove(&interior_key);
 }
 
-/// Where a car stands for a driveway: the one recorded spot, whichever slot it belongs to.
-///
-/// Every slot shares the spot, because only one car is out at a time: a different slot replaces the
-/// car standing there instead of being given a place of its own.
-pub fn space_spot(spot: Spot, _slot: u8) -> (Vec3, f32) {
-    (spot.at, spot.heading)
-}
-
 /// How far above the recorded point the ground is looked for from.
 const PROBE_UP: f32 = 2.0;
 
@@ -109,7 +101,7 @@ const PROBE_UP: f32 = 2.0;
 /// the same pair of lookups the SDK's own `spawn_object_on_ground` uses: the game's ground probe
 /// first (it needs the collision to be loaded), then the terrain height map. With neither, the
 /// height is kept as it is rather than dropping the car into nothing.
-pub fn on_ground(g: &Game<'_>, at: Vec3) -> Vec3 {
+pub fn on_ground(at: Vec3) -> Vec3 {
     if !at.is_finite() {
         return at;
     }
@@ -133,7 +125,7 @@ pub fn spot_here(g: &Game<'_>, house_id: &str) -> Result<Spot> {
     let mut at = me.position()?;
     let interior = me.interior()?.unwrap_or(0);
     if interior == 0 {
-        at = on_ground(g, at);
+        at = on_ground(at);
     }
     let spot = Spot { at, heading: me.heading()?, interior };
     save(g, house_id, &spot)?;
@@ -154,32 +146,6 @@ pub fn claimed(g: &Game<'_>) -> Option<Safehouse> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn spot() -> Spot {
-        Spot {
-            at: Vec3::new(100.0, 200.0, 5.0),
-            heading: 0.0,
-            interior: 0,
-        }
-    }
-
-    #[test]
-    fn every_slot_stands_in_the_one_recorded_spot() {
-        let spot = spot();
-        for slot in 0..10u8 {
-            let (at, heading) = space_spot(spot, slot);
-            assert_eq!(at, spot.at, "slot {slot} uses the recorded spot");
-            assert_eq!(heading, spot.heading, "slot {slot} faces the recorded way");
-        }
-    }
-
-    #[test]
-    fn a_turned_driveway_keeps_its_heading() {
-        let spot = Spot { heading: 1.25, ..spot() };
-        let (at, heading) = space_spot(spot, 7);
-        assert_eq!(at, spot.at);
-        assert_eq!(heading, 1.25);
-    }
 
     #[test]
     fn keys_are_per_house() {

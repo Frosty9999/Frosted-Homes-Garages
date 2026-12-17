@@ -141,12 +141,14 @@ fn encode_paint(paint: Option<u32>) -> String {
 
 fn decode(slot: u8, value: &str) -> Option<SlotCar> {
     let rest = value.strip_prefix("v1 ")?;
-    let mut fields = rest.splitn(6, ' ');
+    // Five fields follow the header, and the name is the last one: split into at most five so a
+    // name with spaces stays whole. A missing field is a broken line, not an unnamed car.
+    let mut fields = rest.splitn(5, ' ');
     let model = u64::from_str_radix(fields.next()?, 16).ok()?;
     let primary = decode_paint(fields.next()?)?;
     let secondary = decode_paint(fields.next()?)?;
     let pearl = decode_paint(fields.next()?)?;
-    let name = fields.next().map(str::trim).unwrap_or("");
+    let name = fields.next()?.trim();
     let name = if name.is_empty() {
         format!("Slot {}", slot as usize + 1)
     } else {
